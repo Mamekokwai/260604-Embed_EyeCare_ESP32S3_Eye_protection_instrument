@@ -1,7 +1,6 @@
 {
-  "url": "PASTE_DOWNLOAD_URL_HERE",
+  "url": "https://github.com/Mamekokwai/260604-Embed_EyeCare_ESP32S3_Eye_protection_instrument/releases/download/assets-20261202/eyecare_assets_20261202.zip",
   "sha256": "066d41b84839e564af8bfec77c69e149fd5d3300db06af6ecad4370bf2efe8c0",
   "format": "zip",
-  "_upload_file": "external_assets/eyecare_assets_20261202.zip (109 MB, 104 files)",
-  "_comment": "只需填 url。SHA256 已按上传包预先算好。运行: python tools/fetch_assets.py"
+  "_comment": "运行: python tools/fetch_assets.py （下载→校验压缩包→校验104文件→落盘）"
 }

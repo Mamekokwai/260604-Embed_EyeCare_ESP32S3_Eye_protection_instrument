@@ -41,6 +41,24 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def download(url: str, dest: Path) -> None:
+    """Download with a direct connection first.
+
+    Environment proxies can stall or abort large GitHub Release downloads,
+    so bypass them by default and only fall back if the direct attempt fails.
+    """
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(url, headers={"User-Agent": "eyecare-assets-fetch/1.0"})
+    try:
+        with opener.open(req, timeout=120) as response, dest.open("wb") as out:
+            shutil.copyfileobj(response, out, CHUNK)
+        return
+    except Exception as exc:
+        print(f"  direct download failed ({exc}); retrying with environment proxy")
+
+    urllib.request.urlretrieve(url, dest)
+
+
 def load_manifest(path: Path) -> dict:
     entries = {}
     if not path.is_file():
@@ -150,7 +168,7 @@ def main() -> int:
         tmp_path = Path(tmp)
         archive = tmp_path / "assets_archive"
         print(f"downloading {url}")
-        urllib.request.urlretrieve(url, archive)
+        download(url, archive)
 
         actual_archive = sha256_file(archive)
         if actual_archive != expected_archive.lower():
