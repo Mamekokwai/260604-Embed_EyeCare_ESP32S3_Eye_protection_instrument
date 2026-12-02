@@ -1,21 +1,39 @@
 # 外部素材：打包、上传与拉取
 
-## 1. 待上传内容
+## 状态：已上传并验证（2026-12-03）✅
 
-已整理到父目录：
+素材包已发布到 GitHub Release，并完成端到端验证。**新环境直接跑第 3 节的拉取命令即可，无需再次下载验证。**
+
+| 项目 | 值 |
+|---|---|
+| Release | `assets-20261202`（仓库 `Mamekokwai/260604-Embed_EyeCare_ESP32S3_Eye_protection_instrument`） |
+| 直链 | `https://github.com/Mamekokwai/260604-Embed_EyeCare_ESP32S3_Eye_protection_instrument/releases/download/assets-20261202/eyecare_assets_20261202.zip` |
+| 压缩包 | 109 MB / 104 个文件 / ZIP 存储模式（未二次压缩） |
+| SHA256 | `066d41b84839e564af8bfec77c69e149fd5d3300db06af6ecad4370bf2efe8c0` |
+| 验证记录 | 本地下载包 SHA256 匹配 → 解压 104 项 → `fetch_assets.py --verify-only` 全部通过（104/104） |
+
+配置已写入 `tools/assets.config.json`，`python tools/fetch_assets.py` 开箱即用。
+
+> 注：若所在网络访问 GitHub Release 慢或不稳，配置好代理后运行即可；脚本默认优先直连，失败会回退到环境变量代理。
+
+---
+
+## 1. 素材内容
+
+整理在父目录：
 
 ```
 E:\Works\2026\0604-Embed_EyeCare_ESP32S3_320x320\Software\external_assets\
-├── bundle\                      ← 需要上传到外部存储的内容（约 109 MB，104 个文件）
+├── bundle\                      ← 已上传的内容（约 109 MB，104 个文件）
 │   ├── Public\SD_Source\        ← 视频、音频、字体、图片
 │   ├── Public\UI\               ← UI 设计源文件与导出图
 │   └── main\                    ← Sequence_3s.avi、testimage_0.rgb565
-└── optional\                    ← 可选参考，不必上传
+└── optional\                    ← 可选参考，未上传
     ├── sample\                  ← 参考项目（113 MB）
     └── info_HTML\               ← 网页资料（2.3 MB）
 ```
 
-**上传时请压缩 `bundle` 目录里的内容**，使压缩包内路径保持为：
+压缩包内路径保持为仓库相对路径，未套 `bundle/` 外层：
 
 ```
 Public/SD_Source/...
@@ -24,9 +42,9 @@ main/Sequence_3s.avi
 main/testimage_0.rgb565
 ```
 
-不要额外套一层 `bundle/`（脚本会自动兼容一层，但不推荐）。
+## 2. 重新打包（仅素材变更时需要）
 
-推荐命令（在 `external_assets\bundle` 目录执行）：
+在 `external_assets\bundle` 目录执行：
 
 ```bash
 # zip（视频本身已压缩，用 -0 存储模式更快）
@@ -36,13 +54,7 @@ zip -0 -r ../eyecare_assets_20261202.zip Public main
 sha256sum ../eyecare_assets_20261202.zip
 ```
 
-## 2. 上传后需要提供的信息
-
-1. 下载链接
-2. 压缩包 SHA256
-3. 压缩格式（默认 zip；若是 7z 请先转成 zip 或 tar.gz）
-
-拿到后会把这两项写入 `tools/assets.config.json`，无需改脚本。
+上传新 Release 后，把新链接与 SHA256 写进 `tools/assets.config.json`，并重新生成第 4 节的清单。
 
 ## 3. 拉取与校验
 
@@ -79,3 +91,4 @@ python -c "import hashlib,pathlib,sys; b=pathlib.Path(sys.argv[1]); print('\n'.j
 - 这些素材已不在 git 历史中；新克隆的仓库必须跑一次拉取脚本才能构建完整 SD 卡内容。
 - `main/canon.pcm` 仍保留在仓库里，因为 `main/CMakeLists.txt` 的 `EMBED_FILES` 直接引用它，体积仅 640 KB。
 - `tools/gbk16_font.bin` 可用 `tools/generate_gbk16_font.ps1` 重新生成，不再入库。
+- 本机代理 `127.0.0.1:54520`（会话注入，端口会变）与 Clash 混合端口 `7897` 均可用；脚本默认直连优先、失败回退环境代理。
