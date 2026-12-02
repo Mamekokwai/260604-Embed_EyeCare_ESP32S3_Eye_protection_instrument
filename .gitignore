@@ -27,12 +27,17 @@ __pycache__/
 Thumbs.db
 
 
-# Public vedio
-近视/
-散光/
+# 外挂素材：由 tools/fetch_assets.py 按需拉取，不入库
+Public/SD_Source/
+Public/UI/
+main/Sequence_3s.avi
+main/testimage_0.rgb565
+Public/SD_Source.bak/
 
-# 参考项目
+# 生成物 / 无用测试资产
+tools/gbk16_font.bin
+main/testimage_data.c
+
+# 参考项目与网页资料（已移到父目录 external_assets/optional/）
 sample/
 info/HTML/
-
-public/SD_Source.bak/

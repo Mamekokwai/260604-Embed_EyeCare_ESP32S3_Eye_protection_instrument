@@ -1,0 +1,6 @@
+{
+  "url": "PASTE_DOWNLOAD_URL_HERE",
+  "sha256": "PASTE_ARCHIVE_SHA256_HERE",
+  "format": "zip",
+  "_comment": "填好 url 与 sha256 后运行: python tools/fetch_assets.py  (archive 内路径需为 Public/SD_Source/... 等仓库相对路径)"
+}
