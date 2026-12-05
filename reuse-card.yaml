@@ -1,0 +1,71 @@
+schema_version: "1.0"
+project:
+  code: "0604-EyeCare-ESP32S3"
+  product_type: "眼保仪多媒体主控（ESP32-S3）"
+  repo: "git@lckj-git:lckj/eyecare-esp32s3"
+  local_path: "E:\\Works\\2026\\0604-Embed_EyeCare_ESP32S3_320x320\\Software\\ESP32S3_Eye_protection_instrument"
+  updated_at: "2026-12-05"
+
+environment:
+  mcu: ["ESP32-S3-WROOM-1U-N16R8（16 MiB Flash + 8 MiB Octal PSRAM）"]
+  toolchain: ["ESP-IDF ≥ 5.4", "esp_lcd 组件"]
+  host_tools: ["无专用上位机"]
+
+hardware:
+  peripherals:
+    - category: "display"
+      part: "JD9855（WA54TE057I-20Z 屏）"
+      bus: "SPI / QSPI"
+      specs: "320x320 RGB565，兼容 ST77916 指令集"
+    - category: "comm"
+      part: "UART1（与 CA51F352P4 副控通信）"
+      bus: "UART"
+      specs: "115200 8N1，EMS/UART 指令协议"
+    - category: "power"
+      part: "NVS 掉电保存"
+      bus: "—"
+      specs: "音量 / 屏幕亮度掉电保存"
+
+modules:
+  - id: "jd9855-320x320-qspi"
+    name: "JD9855 320x320 QSPI 屏驱动（ESP-IDF esp_lcd）"
+    summary: "ESP-IDF esp_lcd 组件格式的 JD9855 驱动，兼容 ST77916 指令集，支持 SPI/QSPI/3-wire 三种宏配置与默认初始化序列覆盖"
+    tags: ["JD9855", "ST77916", "QSPI", "320x320", "ESP-IDF", "esp_lcd"]
+    files: ["info/屏幕/esp_lcd_jd9855/esp_lcd_jd9855.c", "info/屏幕/esp_lcd_jd9855/include/esp_lcd_jd9855.h"]
+    entry_points: ["esp_lcd_new_panel_jd9855", "JD9855_PANEL_BUS_QSPI_CONFIG"]
+    verification: "board-verified"
+    verified_notes: "WA54TE057I-20Z 320x320 屏默认初始化序列已写入，量产眼保仪使用"
+
+  - id: "esp32s3-media-player"
+    name: "ESP32-S3 多媒体播放（音频/视频/图片）"
+    summary: "ESP32-S3 集成 MP3 解码、MJPEG/AVI 视频播放、图片查看与媒体目录管理，支持 GBK 中文字库渲染与 Flash 媒体读取"
+    tags: ["ESP32-S3", "MP3", "MJPEG", "AVI", "多媒体", "GBK字库"]
+    files: ["main/mp3_decoder_wrapper.cpp", "main/mjpeg.c", "main/avi.c", "main/flash_player.c", "main/image_viewer.c", "main/media_catalog.c"]
+    entry_points: ["mp3_decoder_task", "mjpeg_decode", "flash_player_play", "image_viewer_show"]
+    verification: "board-verified"
+    verified_notes: "量产眼保仪多媒体方案，见 doc/CURRENT_IMPLEMENTATION.md"
+
+  - id: "ems-uart-protocol-host"
+    name: "EMS/UART 指令协议（主控侧）"
+    summary: "ESP32-S3 主控与 CA51F352P4 副控之间的 UART 指令协议主控侧实现，app_uart 负责收发与指令分发"
+    tags: ["EMS", "UART", "双MCU", "ESP32-S3"]
+    files: ["main/app_uart.c", "doc/UART_COMMANDS.md"]
+    entry_points: ["app_uart_task"]
+    verification: "board-verified"
+    verified_notes: "协议详见 doc/UART_COMMANDS.md，量产验证"
+
+pitfalls:
+  - title: "product 分支生产安全保护"
+    symptom: "误在 product 分支改代码破坏生产固件"
+    root_cause: "product 分支仅用于生产固件，含 Secure Boot / Flash 加密 / NVS 加密"
+    solution: "开发改 main 或开发分支，生产变更需明确说明并走加密构建流程"
+
+  - title: "JD9855 与 ST77916 指令集易混"
+    symptom: "误用 ST77916 寄存器参数导致 JD9855 屏花屏/不亮"
+    root_cause: "两芯片指令集兼容但有差异，寄存器值不可完全照搬"
+    solution: "以 esp_lcd_jd9855 组件默认初始化序列为准，从 ST77916 移植时逐项核对"
+
+  - title: "ESP-IDF 组件依赖版本敏感"
+    symptom: "esp_lcd_jd9855 组件依赖 idf >= 5.4，低版本 IDF 编译报错"
+    root_cause: "组件 idf_component.yml 声明最低版本约束"
+    solution: "使用 ESP-IDF 5.4 或更新版本构建"
