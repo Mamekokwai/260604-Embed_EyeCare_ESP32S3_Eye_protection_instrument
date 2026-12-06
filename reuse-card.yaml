@@ -1,0 +1,111 @@
+schema_version: "1.0"
+project:
+  code: "0604-EyeCare-ESP32S3"
+  product_type: "眼保仪主控（双屏显示 / 音频 / TF 媒体 / 双 MCU 通信）"
+  repo: "git@lckj-git:lckj/eyecare-esp32s3.git"
+  local_path: "E:\\Works\\2026\\0604-Embed_EyeCare_ESP32S3_320x320\\Software\\ESP32S3_Eye_protection_instrument"
+  updated_at: "2026-12-06"
+
+environment:
+  mcu: ["ESP32-S3-WROOM-1U-N16R8（16 MiB Flash / 8 MiB Octal PSRAM，双核 Xtensa LX7）", "CA51F352P4（副控，经 UART1 通信）"]
+  toolchain: ["ESP-IDF v5.4.4", "CMake / idf.py", "Xtensa GCC"]
+  host_tools: ["Python 3（视频转换与安全令牌，tools/linux、tools/security）", "PowerShell（媒体与生产烧录，tools/windows）", "UART1 / USB Serial-JTAG 串口调试"]
+
+hardware:
+  peripherals:
+    - category: "display"
+      part: "JD9855 × 2（WA54TE057I-20Z 320×320 圆屏）"
+      bus: "8-bit i8080 并口（共享 DB0–DB7 / WR / D-C，CS1=17 / CS2=18）"
+      specs: "320×320 RGB565，PCLK 20 MHz，背光 GPIO1 LEDC PWM 1 kHz/8bit"
+    - category: "flash"
+      part: "片内 16 MiB Flash（storage FAT 分区 14 MiB）"
+      bus: "mmap"
+      specs: "AVI/MJPEG 与启动图，兼容媒体索引 v1/v2"
+    - category: "comm"
+      part: "TF 卡（SDMMC 1-bit 40 MHz，SPI fallback 20 MHz）"
+      bus: "SDMMC / SPI"
+      specs: "MJPEG AVI ≤320×320、Baseline JPEG ≤1 MiB、PCM/MP3"
+    - category: "comm"
+      part: "ES8311 + 功放（GPIO2 高有效）"
+      bus: "I2C 4/5 + I2S MCLK45/BCLK39/WS41/DOUT42"
+      specs: "PCM/MP3 播放，CPU1 独立供数任务，I2S DMA 12×480 帧"
+    - category: "comm"
+      part: "UART1（RX=44 / TX=43）与 USB Serial-JTAG 双链路"
+      bus: "UART / USB"
+      specs: "115200 8N1；UART1 默认 GBK，JTAG 默认 UTF-8"
+
+modules:
+  - id: "esp32s3-dual-jd9855-i80"
+    name: "ESP32-S3 双 JD9855 320×320 i8080 屏驱动与背光 PWM"
+    summary: "两块 JD9855 共用 8-bit i8080 数据总线，esp_lcd 面板驱动加载初始化序列，PCLK 20 MHz 配 RGB565 字节交换；GPIO1 用 LEDC PWM 调光，启动先关背光、读 NVS 后延迟 1 s 开启"
+    tags: ["ESP32-S3", "JD9855", "320x320", "i8080", "RGB565", "LEDC"]
+    files: ["components/BSP/SPILCD/spilcd.c", "components/BSP/SPILCD/spilcd.h", "components/BSP/SPILCD/screen_v2_init.h", "components/esp_lcd_jd9855/esp_lcd_jd9855.c", "components/esp_lcd_jd9855/include/esp_lcd_jd9855.h"]
+    entry_points: ["spilcd_init", "esp_lcd_new_panel_jd9855", "spilcd_fill_raw", "spilcd_backlight_set"]
+    verification: "board-verified"
+    verified_notes: "YT06 V1.4 双屏实机显示与背光调光验证；PCLK 10 MHz 时红色显示为蓝/噪点，20 MHz 恢复正常"
+
+  - id: "uart1-jtag-dual-link-protocol"
+    name: "UART1 + USB Serial-JTAG 双链路指令协议与编码切换"
+    summary: "CA51 走 UART1、PC 走 USB Serial-JTAG 独立收发同一套指令；UART1 默认 GBK、JTAG 默认 UTF-8，ENC/ENC? 按链路切换；CA51 完整行以 CA51 前缀异步转发到 JTAG，DBG 行只转发不解析，有界队列非阻塞"
+    tags: ["UART1", "USB Serial-JTAG", "GBK", "UTF-8", "CA51", "指令协议"]
+    files: ["main/app_uart.c", "main/include/app_uart.h", "doc/UART_COMMANDS.md"]
+    entry_points: ["app_uart_init", "app_uart_tick", "app_uart_send", "app_uart_inject"]
+    verification: "board-verified"
+    verified_notes: "眼保仪样机实测双链路并发收发、CA51 行转发与 ENC 编码独立切换"
+
+  - id: "sdmmc-tf-media-catalog"
+    name: "TF 卡 SDMMC 1-bit 挂载/热插拔与递归媒体索引"
+    summary: "SDMMC 1-bit 40 MHz 挂载，无 CD 脚时首挂前等 300 ms、最多重试 3 次，每 2 s 用 CMD13 探测拔卡并自动停播卸载、回插重挂；VIDLIST/IMGLIST/ALIST 递归扫描子目录，内部路径为 GBK"
+    tags: ["SDMMC", "TF卡", "FATFS", "CODEPAGE_936", "热插拔", "递归扫描"]
+    files: ["components/BSP/SD_CARD/sd_card.c", "components/BSP/SD_CARD/sd_card.h", "main/media_catalog.c", "main/include/media_catalog.h"]
+    entry_points: ["sd_card_mount", "sd_card_probe", "media_catalog_list"]
+    verification: "board-verified"
+    verified_notes: "YT06 V1.4 实机验证插卡启动、拔卡停播卸载、回插自动重挂与中文路径递归列表"
+
+  - id: "avimjpeg-dual-source-player"
+    name: "AVI/MJPEG 视频播放器（TF 与 Flash 双路径）"
+    summary: "CPU0 主循环读流、CPU1 优先级 4 的 JPEG 解码任务；TF 路径 16 KiB 流读取 + 1×80 行 DMA 条带，Flash 路径 mmap storage + 2×40 行条带与 PSRAM 双帧；以 LCD DMA 完成事件作下一帧提交门控，仅用 AVI SecPerFrame 控帧率"
+    tags: ["AVI", "MJPEG", "JPEG解码", "PSRAM", "DMA", "双核"]
+    files: ["main/video_player.c", "main/include/video_player.h", "main/flash_player.c", "main/include/flash_player.h", "main/avi.c", "main/include/avi.h", "main/mjpeg.c"]
+    entry_points: ["video_player_start", "video_player_tick", "flash_video_play", "avi_get_streaminfo", "mjpeg_decoder_init"]
+    verification: "board-verified"
+    verified_notes: "TF/Flash 双路径上板播放通过且切换不重复申请 DMA 内存；规律卡顿根因已定位并修复于 audio_service_task，实机复测见 doc/issue/VIDEO_STUTTER_202611_ROOT_CAUSE.md"
+
+  - id: "es8311-audio-service"
+    name: "ES8311 + I2S 音频播放与 CPU1 独立供数"
+    summary: "I2C 地址 0x18 未应答时每 1 s 重试，应答后再初始化 I2S/codec；CPU1 音频服务任务供 PCM/MP3，每 2 s 输出最大供数间隔；APLAY 循环、APLAYONCE 单播、ASTOP 即时停止，vocal 路径兼容旧版 CA51 单播"
+    tags: ["ES8311", "I2S", "PCM", "MP3", "FreeRTOS", "功放"]
+    files: ["main/audio.c", "main/include/audio.h", "main/audio_player.c", "main/include/audio_player.h"]
+    entry_points: ["audio_init", "audio_player_start_service", "audio_player_start", "audio_player_tick", "audio_set_volume"]
+    verification: "board-verified"
+    verified_notes: "双 MCU 训练流程实机验证 APLAY/APLAYONCE/ASTOP 与 vocal 单播；audio_service_task 恢复固定 1 ms 节拍以避免饿死视频解码"
+
+  - id: "devicetrust-p256-unlock"
+    name: "DeviceTrust 单机授权校验（P-256 + eFuse）"
+    summary: "生产构建上电先用 USB Serial-JTAG 完成单机授权：绑定 MAC、NVS 随机序列号与 challenge，校验 P-256 签名后烧写 EYECARE_UNLOCKED eFuse；开发构建立即放行，失败次数存 NVS 并限阈锁定"
+    tags: ["DeviceTrust", "P-256", "eFuse", "Secure Boot", "生产授权"]
+    files: ["main/production_unlock.c", "main/include/production_unlock.h", "main/app_settings.c", "main/include/app_settings.h", "doc/SECURITY_PROVISIONING.md"]
+    entry_points: ["production_unlock_ensure", "app_settings_get_device_serial", "app_settings_get_unlock_failures"]
+    verification: "compiled-only"
+    verified_notes: "代码与令牌工具已实现；当前开发/生产增量配置均关闭生产锁，待量产流程确认后实机验证 eFuse 与密文回读"
+
+pitfalls:
+  - title: "i8080 PCLK 分频错误导致 RGB565 红色显示为蓝色/噪点"
+    symptom: "spilcd_fill_raw(0,0,320,320,0xF800) 在 10 MHz PCLK 下呈蓝色或蓝底红噪点，降到 5 MHz 反而纯蓝"
+    root_cause: "PLL160M 下 PCLK=160/(div+1)，10 MHz 对应 div=15，WR 采样窗口偏移使字节错位；非地弹（0xFFFF 正常、0xFFF0 与 0xF800 同频均正常）"
+    solution: "PCLK 固定 20 MHz（div=7）并开启 .flags.swap_color_bytes=1，不要靠降频规避"
+
+  - title: "音频紧循环 + 大 I2S 缓冲饿死视频解码，30 fps 每 4 帧规律卡顿"
+    symptom: "同一板子 main-screen-v2 分支视频约每 130 ms 卡一次，main 分支不卡"
+    root_cause: "audio_service_task 改用 taskYIELD() 且 I2S DMA 从 6×240 加到 12×480（约 130 ms）；CPU1 上优先级 5 的音频任务连续软解 MP3 填满缓冲，纯计算独占 CPU，饿死优先级 4 的 JPEG 解码任务"
+    solution: "保留 12×480 缓冲，仅把 audio_service_task 恢复固定 1 ms vTaskDelay；备选将音频优先级 5 降到 3"
+
+  - title: "JTAG 输入中文文件名找不到、UART1 中文响应乱码"
+    symptom: "从 USB Serial-JTAG 下发 IMG/VID/APLAY 的中文相对路径报文件不存在；UART1 侧中文回显乱码"
+    root_cause: "FATFS 配 CODEPAGE_936，d_name 是 GBK 双字节；JTAG 默认 UTF-8、UART1 默认 GBK，链路编码未转换"
+    solution: "JTAG 侧在 IMG/VID/APLAY 前做 utf8_to_gbk；UART1 保持 GBK；用 ENC UTF8|GBK 对当前链路单独切换并用 ENC? 查询"
+
+  - title: "V1.4 无 TE 引脚，GPIO1 已被背光 PWM 占用"
+    symptom: "沿用旧方案在 GPIO1 上等 TE 帧同步会卡死或撕裂，与背光调光冲突"
+    root_cause: "V1.1 有 TE 引脚，V1.4 硬件改为 GPIO1=PWM_LED→R17→Q3→LEDK，无 TE 输入；spilcd_wait_te() 在 LCD_TE_ENABLE=0 下直接返回"
+    solution: "按 V1.4 网络表走 LEDC 1 kHz/8bit 背光，启动先关背光、读 NVS 后延迟 1 s 开启；不要恢复 TE 等待逻辑"
