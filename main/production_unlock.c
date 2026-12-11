@@ -190,10 +190,17 @@ static bool verify_token(const uint8_t *token, size_t token_size)
 
 static bool burn_unlock_efuse(void)
 {
-    esp_err_t ret = esp_efuse_write_field_bit(ESP_EFUSE_USER_DATA_EYECARE_UNLOCKED);
+    esp_err_t ret = esp_efuse_batch_write_begin();
+    if (ret != ESP_OK)
+    {
+        ESP_LOGE(TAG, "failed to begin eFuse batch write: %s", esp_err_to_name(ret));
+        return false;
+    }
+    ret = esp_efuse_write_field_bit(ESP_EFUSE_USER_DATA_EYECARE_UNLOCKED);
     if (ret != ESP_OK)
     {
         ESP_LOGE(TAG, "failed to write unlock eFuse: %s", esp_err_to_name(ret));
+        (void)esp_efuse_batch_write_cancel();
         return false;
     }
     ret = esp_efuse_batch_write_commit();
