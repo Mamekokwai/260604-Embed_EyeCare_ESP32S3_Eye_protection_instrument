@@ -19,7 +19,6 @@
 
 #define JD9855_CMD_SET             (0xF0)
 #define JD9855_PARAM_SET           (0x00)
-#define JD9855_TE_ENABLE           0     /* 和 spilcd.h LCD_TE_ENABLE 同步 */
 
 static const char *TAG = "jd9855_spi";
 
@@ -181,9 +180,10 @@ static esp_err_t panel_jd9855_reset(esp_lcd_panel_t *panel)
 }
 
 static const jd9855_lcd_init_cmd_t vendor_specific_init_default[] = {
-// WA54TE057I-20Z _JD9855_320x320_MCU8_V1.0_G2.2_20260521
-//  {cmd, (uint8_t[]){ data }, data_size, delay_ms}
-    {0xDE, (uint8_t[]){0x00}, 1, 20},
+/* 通用 JD9855 320x320 MCU8 初始化序列（V1 WA54TE057I-20Z 与 V2 GD150HV184R-A 共用）
+ * 来源：C_JD9855_Truly1.54_HE454-015T2BZZ_320x320_MCU8_V1.0_G2.2_20260521(2).c
+ * 格式：{cmd, (uint8_t[]){ data }, data_size, delay_ms} */
+    {0xDE, (uint8_t[]){0x00}, 1, 0},
     {0xDF, (uint8_t[]){0x98,0x55}, 2, 0},
     {0xB2, (uint8_t[]){0x3C}, 1, 0},
     {0xB7, (uint8_t[]){0x01,0x29,0x01,0x51}, 4, 0},
@@ -230,12 +230,13 @@ static const jd9855_lcd_init_cmd_t vendor_specific_init_default[] = {
     {0x4C, (uint8_t[]){0x00}, 1, 0},
     {0x2A, (uint8_t[]){0x00,0x00,0x01,0x3F}, 4, 0},
     {0x2B, (uint8_t[]){0x00,0x00,0x01,0x3F}, 4, 0},
-    {0x35, (uint8_t[]){JD9855_TE_ENABLE ? 0x01 : 0x00}, 1, 0},    /* TE ON/OFF */
+    /* YT06 V1.4 无 TE 引脚（GPIO1 用于背光 PWM），关闭 TE 输出 */
+    {0x34, NULL, 0, 0},
     {0x36, (uint8_t[]){0x00}, 1, 0},
     {0x3A, (uint8_t[]){0x55}, 1, 0},           // 55=RGB565, 66=RGB666
 
-    {0x11, (uint8_t[]){0x00}, 0, 120},          // Sleep Out + 120ms
-    {0x29, (uint8_t[]){0x00}, 0, 20},           // Display ON + 20ms
+    {0x11, NULL, 0, 120},                      // Sleep Out + 120ms
+    {0x29, NULL, 0, 20},                       // Display ON + 20ms
 };
 
 static esp_err_t panel_jd9855_init(esp_lcd_panel_t *panel)
