@@ -21,6 +21,7 @@
 #include "audio_player.h"
 #include "image_viewer.h"
 #include "app_uart.h"
+#include "ota_updater.h"
 #include "production_unlock.h"
 #include "app_settings.h"
 #include "gbk_font.h"
@@ -354,6 +355,7 @@ void app_main(void)
     ESP_ERROR_CHECK(audio_player_start_service());
 
     app_uart_init();
+    ota_updater_confirm_boot();
 
     /* 上电自动显示 SD 卡启动图片；图片加载由主循环分片完成，
      * 不在 app_main 中阻塞等待 LCD DMA。启动门已确认 SD 在线。 */

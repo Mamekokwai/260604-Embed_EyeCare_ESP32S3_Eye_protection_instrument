@@ -207,6 +207,8 @@ CA51F 使用已有的 `IMG`、`VID`、`APLAYONCE`、`APLAY` 指令组合，不�
 | --- | --- |
 | `STATUS` | 查询显示、音频和背光亮度状态 |
 | `INFO` | 查询剩余堆内存 |
+| `OTAINFO` | 查询当前 OTA 运行槽位（`ota_0`/`ota_1`）、固件版本与 Flash 加密状态（仅 `product` 分支） |
+| `OTA [filename]` | 从 TF 卡读取明文固件（默认 `/0:/firmware.bin`）写入空闲 OTA 槽位并重启生效；开启 Flash Encryption 时硬件自动加密落盘（仅 `product` 分支） |
 | `SLEEP` / `WAKE` | 进入/退出低功耗命令睡眠 |
 | `RST` | 重启 ESP32 |
 

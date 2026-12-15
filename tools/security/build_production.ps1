@@ -1,16 +1,21 @@
 <#
 .SYNOPSIS
-    Build and preflight the EyeCare production image without flashing hardware.
+    Build and preflight the EyeCare Flash-Encrypted (Development or Release) OTA image without flashing hardware.
 
 .DESCRIPTION
     Uses a separate build directory and an ignored, generated Kconfig overlay.
-    The Secure Boot RSA key and per-device unlock key remain outside the
-    repository. This script never invokes `flash` and never writes eFuse.
+    Default mode builds Flash Encryption (Release) + Dual-slot OTA (no Secure Boot V2).
+    Pass -DevEnc to build the Development Flash Encryption test image for OTA/readout testing.
+    Pass -WithSecureBoot to additionally enable Secure Boot V2 RSA-3072 signing.
+    This script never invokes `flash` and never writes eFuse.
 #>
 [CmdletBinding()]
 param(
-    [string]$BuildDir = "build-production",
-    [string]$Sdkconfig = "sdkconfig.production",
+    [switch]$DevEnc,
+    [switch]$WithSecureBoot,
+    [switch]$WithProductionLock,
+    [string]$BuildDir = "",
+    [string]$Sdkconfig = "",
     [string]$UnlockKey = (Join-Path $env:USERPROFILE ".ssh\260604-Embed_EyeCare_ESP32S3_320x320"),
     [string]$SecureBootKey = (Join-Path $env:USERPROFILE ".ssh\260604-Embed_EyeCare_ESP32S3_320x320_secure_boot_rsa3072.pem"),
     [switch]$Clean,
@@ -19,91 +24,128 @@ param(
 
 $ErrorActionPreference = "Stop"
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
+if (-not $BuildDir) {
+    $BuildDir = if ($DevEnc) { "build-enc-dev" } else { "build-production" }
+}
+if (-not $Sdkconfig) {
+    $Sdkconfig = if ($DevEnc) { "sdkconfig.enc_dev" } else { "sdkconfig.production" }
+}
 $buildPath = Join-Path $projectRoot $BuildDir
-$localDefaults = Join-Path $buildPath "sdkconfig.production.local.defaults"
+$localDefaults = Join-Path $buildPath "sdkconfig.local.defaults"
 $sdkconfigForBuild = Join-Path $buildPath ([IO.Path]::GetFileName($Sdkconfig))
 $mediaPacker = Join-Path $projectRoot "tools\linux\flash_media_pack.py"
 $storageImage = Join-Path $buildPath "storage.bin"
 $sdCardImage = Join-Path $projectRoot "Public\flash\SDCard.jpg"
 Set-Location -LiteralPath $projectRoot
 
-if (-not (Test-Path -LiteralPath $UnlockKey -PathType Leaf)) {
+if ($WithProductionLock -and -not (Test-Path -LiteralPath $UnlockKey -PathType Leaf)) {
     throw "Unlock private key not found: $UnlockKey"
 }
-if (-not (Test-Path -LiteralPath $SecureBootKey -PathType Leaf)) {
+if ($WithSecureBoot -and -not (Test-Path -LiteralPath $SecureBootKey -PathType Leaf)) {
     throw "Secure Boot RSA private key not found: $SecureBootKey"
 }
 
 if ($Clean -and (Test-Path -LiteralPath $buildPath -PathType Container)) {
-    Write-Host "Cleaning production build directory: $buildPath"
+    Write-Host "Cleaning build directory: $buildPath"
     & idf.py -B $BuildDir fullclean
     if ($LASTEXITCODE -ne 0) {
-        throw "Production build cleanup failed with exit code $LASTEXITCODE"
+        throw "Build cleanup failed with exit code $LASTEXITCODE"
     }
 }
 
 New-Item -ItemType Directory -Path $buildPath -Force | Out-Null
-$secureBootKeyForKconfig = $SecureBootKey.Replace("\", "/").Replace('"', '\"')
-@"
-CONFIG_EFUSE_CUSTOM_TABLE=y
-CONFIG_EFUSE_CUSTOM_TABLE_FILENAME="main/esp_efuse_custom_table.csv"
-CONFIG_PARTITION_TABLE_OFFSET=0x10000
-CONFIG_EYECARE_PRODUCTION_LOCK=y
-CONFIG_SECURE_BOOT=y
-CONFIG_SECURE_BOOT_V2_ENABLED=y
-CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME=y
-CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=y
-CONFIG_SECURE_BOOT_SIGNING_KEY="$secureBootKeyForKconfig"
-CONFIG_SECURE_FLASH_ENC_ENABLED=y
-CONFIG_SECURE_FLASH_ENCRYPTION_AES256=y
-CONFIG_SECURE_FLASH_ENCRYPTION_MODE_RELEASE=y
-CONFIG_SECURE_ENABLE_SECURE_ROM_DL_MODE=y
-CONFIG_NVS_ENCRYPTION=y
-"@ | ForEach-Object {
-    [IO.File]::WriteAllText(
-        $localDefaults,
-        $_,
-        ([System.Text.UTF8Encoding]::new($false))
-    )
+
+$overlayLines = @(
+    'CONFIG_EFUSE_CUSTOM_TABLE=y',
+    'CONFIG_EFUSE_CUSTOM_TABLE_FILENAME="main/esp_efuse_custom_table.csv"',
+    'CONFIG_PARTITION_TABLE_OFFSET=0x10000',
+    'CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y',
+    'CONFIG_SECURE_FLASH_ENC_ENABLED=y',
+    'CONFIG_SECURE_FLASH_ENCRYPTION_AES256=y',
+    'CONFIG_NVS_ENCRYPTION=y',
+    'CONFIG_NVS_SEC_KEY_PROTECT_USING_FLASH_ENC=y'
+)
+
+if ($DevEnc) {
+    $overlayLines += 'CONFIG_SECURE_FLASH_ENCRYPTION_MODE_DEVELOPMENT=y'
+    $overlayLines += '# CONFIG_SECURE_FLASH_ENCRYPTION_MODE_RELEASE is not set'
+} else {
+    $overlayLines += 'CONFIG_SECURE_FLASH_ENCRYPTION_MODE_RELEASE=y'
+    $overlayLines += 'CONFIG_SECURE_ENABLE_SECURE_ROM_DL_MODE=y'
 }
 
+if ($WithProductionLock) {
+    $overlayLines += 'CONFIG_EYECARE_PRODUCTION_LOCK=y'
+} else {
+    $overlayLines += '# CONFIG_EYECARE_PRODUCTION_LOCK is not set'
+}
+
+if ($WithSecureBoot) {
+    $secureBootKeyForKconfig = $SecureBootKey.Replace("\", "/").Replace('"', '\"')
+    $overlayLines += 'CONFIG_SECURE_BOOT=y'
+    $overlayLines += 'CONFIG_SECURE_BOOT_V2_ENABLED=y'
+    $overlayLines += 'CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME=y'
+    $overlayLines += 'CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=y'
+    $overlayLines += "CONFIG_SECURE_BOOT_SIGNING_KEY=`"$secureBootKeyForKconfig`""
+} else {
+    $overlayLines += '# CONFIG_SECURE_BOOT is not set'
+    $overlayLines += '# CONFIG_SECURE_BOOT_V2_ENABLED is not set'
+}
+
+[IO.File]::WriteAllText(
+    $localDefaults,
+    ($overlayLines -join "`n") + "`n",
+    ([System.Text.UTF8Encoding]::new($false))
+)
+
+$baseOverlay = if ($DevEnc) { "sdkconfig.enc_dev.defaults" } else { "sdkconfig.production.defaults" }
 $defaults = @(
     (Join-Path $projectRoot "sdkconfig.defaults"),
-    (Join-Path $projectRoot "sdkconfig.production.defaults"),
+    (Join-Path $projectRoot $baseOverlay),
     $localDefaults
 ) | ForEach-Object { $_.Replace("\", "/") }
 $defaultsValue = $defaults -join ";"
 
-Write-Host "[1/2] Building production image in $buildPath"
+$modeLabel = if ($DevEnc) { "Development Flash Encryption (OTA test)" } else { "Release Flash Encryption (Production)" }
+Write-Host "[1/3] Building $modeLabel in $buildPath"
 & idf.py -B $BuildDir -D "SDKCONFIG=$sdkconfigForBuild" -D "SDKCONFIG_DEFAULTS=$defaultsValue" build
 if ($LASTEXITCODE -ne 0) {
-    throw "Production build failed with exit code $LASTEXITCODE"
+    throw "Build failed with exit code $LASTEXITCODE"
 }
 
 if (-not (Test-Path -LiteralPath $mediaPacker -PathType Leaf)) {
     throw "Flash media packer not found: $mediaPacker"
 }
 if (-not (Test-Path -LiteralPath $sdCardImage -PathType Leaf)) {
-    throw "Production fallback image not found: $sdCardImage"
+    throw "Fallback image not found: $sdCardImage"
 }
 
-Write-Host "[2/3] Building storage media payload for encrypted partition: $storageImage"
-& python $mediaPacker $storageImage $sdCardImage --max-size 14680064
+# storage partition size = 9M = 9437184 bytes
+Write-Host "[2/3] Building storage media payload (9M max): $storageImage"
+& python $mediaPacker $storageImage $sdCardImage --max-size 9437184
 if ($LASTEXITCODE -ne 0) {
-    throw "Production storage media build failed with exit code $LASTEXITCODE"
+    throw "Storage media build failed with exit code $LASTEXITCODE"
 }
 
 if (-not $SkipPreflight) {
-    Write-Host "[3/3] Running read-only production preflight"
-    & python (Join-Path $projectRoot "tools/security/production_preflight.py") `
-        --project $projectRoot `
-        --build-dir $BuildDir `
-        --sdkconfig $sdkconfigForBuild `
-        --unlock-key $UnlockKey `
-        --secure-boot-key $SecureBootKey
+    Write-Host "[3/3] Running read-only preflight"
+    $preflightArgs = @(
+        (Join-Path $projectRoot "tools/security/production_preflight.py"),
+        "--project", $projectRoot,
+        "--build-dir", $BuildDir,
+        "--sdkconfig", $sdkconfigForBuild,
+        "--mode", $(if ($DevEnc) { "dev" } else { "release" })
+    )
+    if ($WithProductionLock) {
+        $preflightArgs += @("--require-unlock", "--unlock-key", $UnlockKey)
+    }
+    if ($WithSecureBoot) {
+        $preflightArgs += @("--require-secure-boot", "--secure-boot-key", $SecureBootKey)
+    }
+    & python @preflightArgs
     if ($LASTEXITCODE -ne 0) {
-        throw "Production preflight failed with exit code $LASTEXITCODE"
+        throw "Preflight failed with exit code $LASTEXITCODE"
     }
 }
 
-Write-Host "Production image is ready. No device was flashed and no eFuse was changed."
+Write-Host "Build ready ($modeLabel). No device was flashed and no eFuse was changed."

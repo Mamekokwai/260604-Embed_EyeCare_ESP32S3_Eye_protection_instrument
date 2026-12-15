@@ -1,7 +1,9 @@
 # Name,   Type, SubType, Offset,  Size, Flags
-# 16MB flash: factory 1MB + encrypted media storage + NVS key partition
-nvs,      data, nvs,     ,        0x6000,
-phy_init, data, phy,     ,        0x1000,
-factory,  app,  factory, ,        1M,
-storage,  data, fat,     ,        14M, encrypted
-nvs_keys, data, nvs_keys, ,       0x1000, encrypted
+# 16MB flash (partition table at 0x10000): dual 3MB OTA slots + 9MB encrypted image storage + NVS keys
+nvs,      data, nvs,      0x11000, 0x6000,
+otadata,  data, ota,      0x17000, 0x2000,
+phy_init, data, phy,      0x19000, 0x1000,
+nvs_keys, data, nvs_keys, 0x1A000, 0x1000, encrypted
+ota_0,    app,  ota_0,    0x20000, 3M,
+ota_1,    app,  ota_1,    0x320000, 3M,
+storage,  data, fat,      0x620000, 9M, encrypted

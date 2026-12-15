@@ -8,6 +8,8 @@ sdkconfig
 sdkconfig.old
 sdkconfig.production
 sdkconfig.production.old
+sdkconfig.enc_dev
+sdkconfig.enc_dev.old
 
 # ESP-IDF managed components (fetched by component manager)
 managed_components/

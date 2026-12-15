@@ -36,6 +36,7 @@
 #include "sd_browser.h"
 #include "sd_card.h"
 #include "image_viewer.h"
+#include "ota_updater.h"
 #include "app_settings.h"
 
 #define TAG "uart"
@@ -1274,6 +1275,57 @@ static void cmd_handle(const char *cmd)
         char r[64];
         snprintf(r, sizeof(r), "INFO heap=%lu", esp_get_free_heap_size());
         uart_send_str(r);
+        return;
+    }
+    if (strcasecmp(cmd, "OTAINFO") == 0)
+    {
+        char r[160];
+        ota_updater_format_info(r, sizeof(r));
+        uart_send_str(r);
+        return;
+    }
+    if (strcasecmp(cmd, "OTA") == 0 || strncasecmp(cmd, "OTA ", 4) == 0)
+    {
+        const char *arg = (strlen(cmd) > 4) ? cmd + 4 : "";
+        while (*arg == ' ')
+            arg++;
+
+        char gbk_arg[256];
+        const char *path = (arg[0] != '\0')
+                               ? media_argument_gbk(arg, gbk_arg, sizeof(gbk_arg))
+                               : "";
+
+        /* 升级前先停止视频、图片与音频播放，避免占住 SDMMC 与堆内存。 */
+        stop_display_video();
+        if (audio_player_is_active())
+            audio_player_stop();
+        if (g_display_mode == DISPLAY_IMAGE_LOADING)
+            image_viewer_cancel();
+        g_display_mode = DISPLAY_IDLE;
+
+        uart_send_str("OK OTA starting");
+
+        char slot[24] = {0};
+        char err[64] = {0};
+        size_t written = 0;
+        esp_err_t ret = ota_updater_from_sd(
+            path, slot, sizeof(slot), &written, err, sizeof(err));
+        if (ret == ESP_OK)
+        {
+            char r[128];
+            snprintf(r, sizeof(r), "OK OTA slot=%s bytes=%u rebooting",
+                     slot, (unsigned)written);
+            uart_send_str(r);
+            vTaskDelay(pdMS_TO_TICKS(300));
+            esp_restart();
+        }
+        else
+        {
+            char r[128];
+            snprintf(r, sizeof(r), "ERR OTA %s",
+                     err[0] ? err : esp_err_to_name(ret));
+            uart_send_str(r);
+        }
         return;
     }
     if (strcasecmp(cmd, "SLEEP") == 0)
