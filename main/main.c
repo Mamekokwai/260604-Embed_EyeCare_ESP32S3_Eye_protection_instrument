@@ -272,8 +272,8 @@ void app_main(void)
 
     /* NVS 和用户参数必须在打开 LCD 背光前读取，避免上电瞬间亮度跳变。 */
     app_settings_t settings = {
-        .volume = 70,
-        .backlight = 100,
+        .volume = APP_VOLUME_DEFAULT,
+        .backlight = APP_BACKLIGHT_DEFAULT,
     };
     esp_err_t settings_ret = app_settings_init();
     if (settings_ret == ESP_OK)
