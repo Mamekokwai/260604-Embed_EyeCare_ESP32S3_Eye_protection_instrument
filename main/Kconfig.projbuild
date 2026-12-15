@@ -37,4 +37,12 @@ menu "Eye-care production security"
         range 1 100000
         default 10
 
+    config EYECARE_OTA_TRIGGER_CMD
+        string "Case-sensitive TF-card OTA trigger command"
+        default "LC_EYECARE_OTA_9F4A2C"
+        help
+            Exact case-sensitive command required to trigger TF-card OTA upgrade.
+            Syntax: <EYECARE_OTA_TRIGGER_CMD> [filename]
+            Override via build_production.ps1 -OtaCommand for factory batches.
+
 endmenu

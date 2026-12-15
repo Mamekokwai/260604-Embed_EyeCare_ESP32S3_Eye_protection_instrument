@@ -18,11 +18,11 @@
  * @param  id   要搜索的 4 字节字符串
  * @return 偏移量，0 表示未找到
  */
-uint16_t avi_search_id(const uint8_t *buf, uint32_t size, const char *id)
+uint32_t avi_search_id(const uint8_t *buf, uint32_t size, const char *id)
 {
-    if (size < 4) return 0;
-    size -= 4;
-    for (uint32_t i = 0; i < size; i++) {
+    if (!buf || !id || size < 8) return 0;
+    uint32_t limit = size - 8;
+    for (uint32_t i = 0; i <= limit; i++) {
         if (buf[i] == id[0] &&
             buf[i + 1] == id[1] &&
             buf[i + 2] == id[2] &&
@@ -30,7 +30,7 @@ uint16_t avi_search_id(const uint8_t *buf, uint32_t size, const char *id)
             /* 帧大小必须 >16 才认为是有效数据 */
             uint32_t fsize = AVI_GET_DWORD(buf + i + 4);
             if (fsize > 0x10) {
-                return (uint16_t)i;
+                return i;
             }
         }
     }
@@ -65,10 +65,15 @@ AVISTATUS avi_get_streaminfo(const uint8_t *buf, AVI_INFO *info)
  */
 AVISTATUS avi_init(const uint8_t *buf, uint32_t size, AVI_INFO *info)
 {
-    uint16_t offset;
+    uint32_t offset;
     const uint8_t *ptr = buf;
+    const uint8_t *end = buf + size;
 
     memset(info, 0, sizeof(AVI_INFO));
+    if (!buf || size < sizeof(AVI_HEADER) + sizeof(LIST_HEADER) + sizeof(AVIH_HEADER)) {
+        ESP_LOGE(TAG, "AVI header buffer too small (%lu bytes)", (unsigned long)size);
+        return AVI_RIFF_ERR;
+    }
 
     /* 1. 检查 RIFF 头 */
     AVI_HEADER *avihdr = (AVI_HEADER *)ptr;
@@ -96,9 +101,11 @@ AVISTATUS avi_init(const uint8_t *buf, uint32_t size, AVI_INFO *info)
     ESP_LOGI(TAG, "AVI: %lux%lu, %lu frames, %lu us/frame",
              avih->Width, avih->Height,
              avih->TotalFrame, avih->SecPerFrame);
-    ptr += avih->BlockSize + 8;
+    if (avih->BlockSize > (uint32_t)(end - ptr) - 8U) return AVI_AVIH_ERR;
+    ptr += avih->BlockSize + 8U;
 
     /* 4. 读取 strl 列表 */
+    if ((size_t)(end - ptr) < sizeof(LIST_HEADER) + sizeof(STRH_HEADER)) return AVI_STRL_ERR;
     list = (LIST_HEADER *)ptr;
     if (list->ListID != AVI_LIST_ID) return AVI_LIST_ERR;
     if (list->ListType != AVI_STRL_ID) return AVI_STRL_ERR;
@@ -106,8 +113,8 @@ AVISTATUS avi_init(const uint8_t *buf, uint32_t size, AVI_INFO *info)
     /* 5. 读取 strh */
     STRH_HEADER *strh = (STRH_HEADER *)(ptr + 12);
     if (strh->BlockID != AVI_STRH_ID) return AVI_STRH_ERR;
-
-    const uint8_t *strl_end = ptr + 8 + list->BlockSize; /* 当前 strl 块结束位置 */
+    if (list->BlockSize > (uint32_t)(end - ptr) - 8U) return AVI_STRL_ERR;
+    const uint8_t *strl_end = ptr + 8U + list->BlockSize; /* 当前 strl 块结束位置 */
 
     if (strh->StreamType == AVI_VIDS_STREAM) {
         /* 第一个流是视频 */
@@ -119,24 +126,31 @@ AVISTATUS avi_init(const uint8_t *buf, uint32_t size, AVI_INFO *info)
         strcpy(info->AudioFLAG, AVI_AUDS_FLAG_TBL_01);   /* "01wb" -- 当前未使用 */
 
         /* 读取 strf (视频) */
-        STRF_BMPHEADER *bmp = (STRF_BMPHEADER *)(ptr + 12 + strh->BlockSize + 8);
+        if (strh->BlockSize > (uint32_t)(end - ptr) - 20U ||
+            (size_t)(end - (ptr + 20U + strh->BlockSize)) < sizeof(STRF_BMPHEADER)) {
+            return AVI_STRF_ERR;
+        }
+        STRF_BMPHEADER *bmp = (STRF_BMPHEADER *)(ptr + 12U + strh->BlockSize + 8U);
         if (bmp->BlockID != AVI_STRF_ID) return AVI_STRF_ERR;
         info->Width  = bmp->bmiHeader.Width;
         info->Height = bmp->bmiHeader.Height;
         ESP_LOGI(TAG, "Video: %lux%lu, codec=MJPG", info->Width, info->Height);
 
-        ptr = (const uint8_t *)strl_end;
+        ptr = strl_end;
 
         /* 检查是否有第二个 strl (音频) */
-        if ((uint32_t)(ptr - buf + 12) < size) {
+        if ((size_t)(end - ptr) >= sizeof(LIST_HEADER) + sizeof(STRH_HEADER)) {
             list = (LIST_HEADER *)ptr;
-            if (list->ListID == AVI_LIST_ID && list->ListType == AVI_STRL_ID) {
+            if (list->ListID == AVI_LIST_ID && list->ListType == AVI_STRL_ID &&
+                list->BlockSize <= (uint32_t)(end - ptr) - 8U) {
                 strh = (STRH_HEADER *)(ptr + 12);
                 if (strh->BlockID == AVI_STRH_ID &&
-                    strh->StreamType == AVI_AUDS_STREAM) {
+                    strh->StreamType == AVI_AUDS_STREAM &&
+                    strh->BlockSize <= (uint32_t)(end - ptr) - 20U &&
+                    (size_t)(end - (ptr + 20U + strh->BlockSize)) >= sizeof(STRF_WAVHEADER)) {
                     strcpy(info->AudioFLAG, AVI_AUDS_FLAG_TBL_01);  /* "01wb" */
 
-                    STRF_WAVHEADER *wav = (STRF_WAVHEADER *)(ptr + 12 + strh->BlockSize + 8);
+                    STRF_WAVHEADER *wav = (STRF_WAVHEADER *)(ptr + 12U + strh->BlockSize + 8U);
                     if (wav->BlockID == AVI_STRF_ID) {
                         info->SampleRate = wav->SampleRate;
                         info->Channels   = wav->Channels;
@@ -144,7 +158,7 @@ AVISTATUS avi_init(const uint8_t *buf, uint32_t size, AVI_INFO *info)
                         ESP_LOGI(TAG, "Audio: %luHz, %dch, fmt=%d",
                                  info->SampleRate, info->Channels, info->AudioType);
                     }
-                    ptr += 8 + list->BlockSize;
+                    ptr += 8U + list->BlockSize;
                 } else {
                     ESP_LOGW(TAG, "No audio stream found");
                 }
@@ -157,7 +171,11 @@ AVISTATUS avi_init(const uint8_t *buf, uint32_t size, AVI_INFO *info)
         strcpy(info->VideoFLAG, AVI_VIDS_FLAG_TBL_01);  /* "01dc" */
         strcpy(info->AudioFLAG, AVI_AUDS_FLAG_TBL_00);  /* "00wb" */
 
-        STRF_WAVHEADER *wav = (STRF_WAVHEADER *)(ptr + 12 + strh->BlockSize + 8);
+        if (strh->BlockSize > (uint32_t)(end - ptr) - 20U ||
+            (size_t)(end - (ptr + 20U + strh->BlockSize)) < sizeof(STRF_WAVHEADER)) {
+            return AVI_STRF_ERR;
+        }
+        STRF_WAVHEADER *wav = (STRF_WAVHEADER *)(ptr + 12U + strh->BlockSize + 8U);
         if (wav->BlockID != AVI_STRF_ID) return AVI_STRF_ERR;
         info->SampleRate = wav->SampleRate;
         info->Channels   = wav->Channels;
@@ -165,23 +183,28 @@ AVISTATUS avi_init(const uint8_t *buf, uint32_t size, AVI_INFO *info)
         ESP_LOGI(TAG, "Audio: %luHz, %dch, fmt=%d",
                  info->SampleRate, info->Channels, info->AudioType);
 
-        ptr = (const uint8_t *)strl_end;
+        ptr = strl_end;
 
         /* 下一个 strl (视频) */
-        list = (LIST_HEADER *)ptr;
-        if (list->ListID == AVI_LIST_ID && list->ListType == AVI_STRL_ID) {
-            strh = (STRH_HEADER *)(ptr + 12);
-            if (strh->BlockID == AVI_STRH_ID &&
-                strh->StreamType == AVI_VIDS_STREAM) {
-                STRF_BMPHEADER *bmp = (STRF_BMPHEADER *)(ptr + 12 + strh->BlockSize + 8);
-                if (bmp->BlockID == AVI_STRF_ID) {
-                    if (bmp->bmiHeader.Compression != AVI_FORMAT_MJPG) {
-                        ESP_LOGE(TAG, "Unsupported video codec");
-                        return AVI_FORMAT_ERR;
+        if ((size_t)(end - ptr) >= sizeof(LIST_HEADER) + sizeof(STRH_HEADER)) {
+            list = (LIST_HEADER *)ptr;
+            if (list->ListID == AVI_LIST_ID && list->ListType == AVI_STRL_ID &&
+                list->BlockSize <= (uint32_t)(end - ptr) - 8U) {
+                strh = (STRH_HEADER *)(ptr + 12);
+                if (strh->BlockID == AVI_STRH_ID &&
+                    strh->StreamType == AVI_VIDS_STREAM &&
+                    strh->BlockSize <= (uint32_t)(end - ptr) - 20U &&
+                    (size_t)(end - (ptr + 20U + strh->BlockSize)) >= sizeof(STRF_BMPHEADER)) {
+                    STRF_BMPHEADER *bmp = (STRF_BMPHEADER *)(ptr + 12U + strh->BlockSize + 8U);
+                    if (bmp->BlockID == AVI_STRF_ID) {
+                        if (bmp->bmiHeader.Compression != AVI_FORMAT_MJPG) {
+                            ESP_LOGE(TAG, "Unsupported video codec");
+                            return AVI_FORMAT_ERR;
+                        }
+                        info->Width  = bmp->bmiHeader.Width;
+                        info->Height = bmp->bmiHeader.Height;
+                        ESP_LOGI(TAG, "Video: %lux%lu, codec=MJPG", info->Width, info->Height);
                     }
-                    info->Width  = bmp->bmiHeader.Width;
-                    info->Height = bmp->bmiHeader.Height;
-                    ESP_LOGI(TAG, "Video: %lux%lu, codec=MJPG", info->Width, info->Height);
                 }
             }
         }
@@ -197,14 +220,14 @@ AVISTATUS avi_init(const uint8_t *buf, uint32_t size, AVI_INFO *info)
         return AVI_MOVI_ERR;
     }
     info->MoviOffset = offset;
-    ESP_LOGI(TAG, "movi at offset: 0x%X", offset);
+    ESP_LOGI(TAG, "movi at offset: 0x%lX", (unsigned long)offset);
 
     /* 7. 查找首帧音频流标记，获取音频帧大小 */
     if (info->SampleRate > 0) {
         const uint8_t *movi = buf + offset;
         uint32_t remain = size - offset;
-        uint16_t aidx = avi_search_id(movi, remain, info->AudioFLAG);
-        if (aidx > 0) {
+        uint32_t aidx = avi_search_id(movi, remain, info->AudioFLAG);
+        if (aidx > 0 && aidx + 8U <= remain) {
             info->AudioBufSize = AVI_GET_DWORD(movi + aidx + 4);
             ESP_LOGI(TAG, "Audio buf size: %lu", info->AudioBufSize);
         }

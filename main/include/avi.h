@@ -165,5 +165,5 @@ static inline uint32_t AVI_GET_DWORD(const uint8_t *p) {
 
 /* 函数声明 */
 AVISTATUS avi_init(const uint8_t *buf, uint32_t size, AVI_INFO *info);
-uint16_t  avi_search_id(const uint8_t *buf, uint32_t size, const char *id);
+uint32_t  avi_search_id(const uint8_t *buf, uint32_t size, const char *id);
 AVISTATUS avi_get_streaminfo(const uint8_t *buf, AVI_INFO *info);

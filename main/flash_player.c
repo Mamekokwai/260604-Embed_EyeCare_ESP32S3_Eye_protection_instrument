@@ -73,34 +73,27 @@ static bool read_chunk_mmap(mmap_file_t *mf, AVI_INFO *avi,
             return false;
 
         uint32_t sz = avi->StreamSize;
-        if (mf->pos + sz > mf->size)
+        if (sz > mf->size - mf->pos)
             return false;
+        uint32_t pad = sz & 1U;
+        if (pad && mf->size - mf->pos - sz < 1U)
+            pad = 0;
 
         if (memcmp(fhdr, avi->VideoFLAG, 4) == 0)
         {
             if (sz > MAX_JPEG_SIZE)
             {
-                mf->pos += sz + (sz & 1);
+                mf->pos += sz + pad;
                 continue;
             }
             memcpy(jpeg_out, mf->data + mf->pos, sz);
             *jpeg_sz_out = sz;
-            mf->pos += sz;
-            if (sz & 1)
-                mf->pos++;
+            mf->pos += sz + pad;
             return true;
-        }
-        else if (memcmp(fhdr, avi->AudioFLAG, 4) == 0)
-        {
-            mf->pos += sz;
-            if (sz & 1)
-                mf->pos++;
         }
         else
         {
-            mf->pos += sz;
-            if (sz & 1)
-                mf->pos++;
+            mf->pos += sz + pad;
         }
     }
 }
@@ -253,7 +246,9 @@ esp_err_t flash_player_start(const char *selection)
         ret = ESP_FAIL;
         goto fail;
     }
-    if (g_fp.avi.Width > 320 || g_fp.avi.Height > 320)
+    if (g_fp.avi.Width == 0 || g_fp.avi.Height == 0 ||
+        g_fp.avi.Width > 320 || g_fp.avi.Height > 320 ||
+        g_fp.avi.SecPerFrame == 0)
     {
         ret = ESP_ERR_NOT_SUPPORTED;
         goto fail;

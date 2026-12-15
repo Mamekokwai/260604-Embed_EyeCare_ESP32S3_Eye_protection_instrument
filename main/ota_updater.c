@@ -97,6 +97,8 @@ esp_err_t ota_updater_from_sd(const char *rel_path,
 {
     if (bytes_written)
         *bytes_written = 0;
+    if (err_msg && err_msg_size > 0)
+        err_msg[0] = '\0';
 
     if (!sd_card_is_mounted() || sd_card_probe() != ESP_OK)
     {
@@ -118,7 +120,14 @@ esp_err_t ota_updater_from_sd(const char *rel_path,
         name++;
 
     char full_path[256];
-    snprintf(full_path, sizeof(full_path), "%s/%s", SD_CARD_MOUNT_POINT, name);
+    int path_len = snprintf(full_path, sizeof(full_path), "%s/%s",
+                            SD_CARD_MOUNT_POINT, name);
+    if (path_len < 0 || (size_t)path_len >= sizeof(full_path))
+    {
+        if (err_msg)
+            snprintf(err_msg, err_msg_size, "path_too_long");
+        return ESP_ERR_INVALID_ARG;
+    }
 
     struct stat st;
     if (stat(full_path, &st) != 0 || st.st_size <= (off_t)sizeof(esp_image_header_t))
@@ -200,8 +209,16 @@ esp_err_t ota_updater_from_sd(const char *rel_path,
         n = fread(chunk, 1, OTA_CHUNK_SIZE, fp);
     }
 
+    bool read_err = ferror(fp) != 0;
     free(chunk);
     fclose(fp);
+    if (read_err)
+    {
+        esp_ota_abort(handle);
+        if (err_msg)
+            snprintf(err_msg, err_msg_size, "read_failed");
+        return ESP_FAIL;
+    }
 
     ret = esp_ota_end(handle);
     if (ret != ESP_OK)

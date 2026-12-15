@@ -71,6 +71,12 @@ static jpeg_dec_handle_t s_dec = NULL;
 
 esp_err_t mjpeg_decoder_init(uint32_t max_width, uint32_t max_height)
 {
+    if (s_dec != NULL)
+    {
+        ESP_LOGW(TAG, "Decoder already open; closing previous instance");
+        jpeg_dec_close(s_dec);
+        s_dec = NULL;
+    }
     jpeg_dec_config_t cfg = DEFAULT_JPEG_DEC_CONFIG();
     cfg.output_type = JPEG_PIXEL_FORMAT_RGB565_LE;  /* DMA swap=1 需要小端输入 */
     jpeg_error_t ret = jpeg_dec_open(&cfg, &s_dec);

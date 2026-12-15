@@ -311,8 +311,8 @@ void app_main(void)
 
     /* NVS 和用户参数必须在打开 LCD 背光前读取，避免上电瞬间亮度跳变。 */
     app_settings_t settings = {
-        .volume = 70,
-        .backlight = 100,
+        .volume = APP_VOLUME_DEFAULT,
+        .backlight = APP_BACKLIGHT_DEFAULT,
     };
     esp_err_t settings_ret = app_settings_init();
     if (settings_ret == ESP_OK)
@@ -332,6 +332,10 @@ void app_main(void)
     spilcd_backlight_set(settings.backlight);
     ESP_LOGI(TAG, "Backlight enabled after startup delay: %u%%",
              settings.backlight);
+
+    /* LCD 与背光已正常点亮，在进入无卡启动门之前确认本次 OTA 启动，
+     * 避免无 TF 卡开机时新固件无法标记 valid 导致下次断电被强制回滚。 */
+    ota_updater_confirm_boot();
 
     /* 启动门: 无卡提示 / 未解锁提示, 直到条件满足 */
     boot_gate();
@@ -355,7 +359,6 @@ void app_main(void)
     ESP_ERROR_CHECK(audio_player_start_service());
 
     app_uart_init();
-    ota_updater_confirm_boot();
 
     /* 上电自动显示 SD 卡启动图片；图片加载由主循环分片完成，
      * 不在 app_main 中阻塞等待 LCD DMA。启动门已确认 SD 在线。 */

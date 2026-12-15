@@ -22,6 +22,7 @@
 #define IMAGE_STRIP_ROWS      80U
 #define IMAGE_FRAME_BYTES     (IMAGE_MAX_WIDTH * IMAGE_MAX_HEIGHT * sizeof(uint16_t))
 #define IMAGE_STRIP_BYTES     (IMAGE_MAX_WIDTH * IMAGE_STRIP_ROWS * sizeof(uint16_t))
+#define IMAGE_LCD_WAIT_TIMEOUT_US (500000LL)
 
 typedef enum
 {
@@ -56,6 +57,7 @@ typedef struct
     char name[MEDIA_CATALOG_PATH_MAX];
     esp_err_t error;
     int64_t started_at;
+    int64_t wait_started_at;
 } image_context_t;
 
 static const char *TAG = "image_viewer";
@@ -374,6 +376,7 @@ image_viewer_state_t image_viewer_tick(void)
         if (ret != ESP_OK)
             return fail_loading(ret, "LCD ERROR");
         s_image.row += rows;
+        s_image.wait_started_at = esp_timer_get_time();
         s_image.phase = PHASE_CLEAR_WAIT;
         break;
     }
@@ -381,6 +384,8 @@ image_viewer_state_t image_viewer_tick(void)
     case PHASE_CLEAR_WAIT:
         if (refresh_done_flag)
             s_image.phase = PHASE_CLEAR;
+        else if (esp_timer_get_time() - s_image.wait_started_at > IMAGE_LCD_WAIT_TIMEOUT_US)
+            return fail_loading(ESP_ERR_TIMEOUT, "LCD TIMEOUT");
         break;
 
     case PHASE_SUBMIT:
@@ -413,6 +418,7 @@ image_viewer_state_t image_viewer_tick(void)
         if (ret != ESP_OK)
             return fail_loading(ret, "LCD ERROR");
         s_image.row += rows;
+        s_image.wait_started_at = esp_timer_get_time();
         s_image.phase = PHASE_SUBMIT_WAIT;
         break;
     }
@@ -420,6 +426,8 @@ image_viewer_state_t image_viewer_tick(void)
     case PHASE_SUBMIT_WAIT:
         if (refresh_done_flag)
             s_image.phase = PHASE_SUBMIT;
+        else if (esp_timer_get_time() - s_image.wait_started_at > IMAGE_LCD_WAIT_TIMEOUT_US)
+            return fail_loading(ESP_ERR_TIMEOUT, "LCD TIMEOUT");
         break;
 
     case PHASE_IDLE:
@@ -435,8 +443,11 @@ void image_viewer_cancel(void)
          s_image.phase == PHASE_SUBMIT_WAIT) &&
         !refresh_done_flag)
     {
-        while (!refresh_done_flag)
+        int64_t deadline = esp_timer_get_time() + IMAGE_LCD_WAIT_TIMEOUT_US;
+        while (!refresh_done_flag && esp_timer_get_time() < deadline)
             vTaskDelay(pdMS_TO_TICKS(1));
+        if (!refresh_done_flag)
+            ESP_LOGW(TAG, "Cancel timed out waiting for LCD DMA");
     }
     release_resources();
     memset(&s_image, 0, sizeof(s_image));

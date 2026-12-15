@@ -82,6 +82,20 @@ def check_config(
     }
     if wrong:
         fail(f"sdkconfig mismatch ({mode}): {wrong}")
+
+    forbidden = []
+    if not require_unlock:
+        forbidden.append("CONFIG_EYECARE_PRODUCTION_LOCK")
+    if not require_secure_boot:
+        forbidden.extend(["CONFIG_SECURE_BOOT", "CONFIG_SECURE_BOOT_V2_ENABLED"])
+    if mode == "dev":
+        forbidden.append("CONFIG_SECURE_FLASH_ENCRYPTION_MODE_RELEASE")
+    else:
+        forbidden.append("CONFIG_SECURE_FLASH_ENCRYPTION_MODE_DEVELOPMENT")
+    unexpected = {k: values.get(k) for k in forbidden if values.get(k) == "y"}
+    if unexpected:
+        fail(f"sdkconfig has forbidden enabled options ({mode}): {unexpected}")
+
     passed(f"security config ({mode})")
 
 

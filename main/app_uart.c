@@ -530,8 +530,15 @@ static void cmd_handle(const char *cmd)
         return;
     }
 
+    const char *ota_trigger = CONFIG_EYECARE_OTA_TRIGGER_CMD;
+    size_t ota_trigger_len = strlen(ota_trigger);
+    bool is_ota_trigger = (ota_trigger_len > 0 &&
+                           strncmp(cmd, ota_trigger, ota_trigger_len) == 0 &&
+                           (cmd[ota_trigger_len] == '\0' || cmd[ota_trigger_len] == ' '));
+
     ESP_LOGI(TAG, "%s CMD: [%s]",
-             s_cmd_source == CMD_SOURCE_UART1 ? "UART1" : "JTAG", cmd);
+             s_cmd_source == CMD_SOURCE_UART1 ? "UART1" : "JTAG",
+             is_ota_trigger ? "<OTA_TRIGGER>" : cmd);
 
     /* 临时背光控制只改变 PWM，不能覆盖 NVS 中保存的亮度。 */
     if (strcasecmp(cmd, "BLOFF") == 0)
@@ -1284,9 +1291,15 @@ static void cmd_handle(const char *cmd)
         uart_send_str(r);
         return;
     }
-    if (strcasecmp(cmd, "OTA") == 0 || strncasecmp(cmd, "OTA ", 4) == 0)
+    if (is_ota_trigger)
     {
-        const char *arg = (strlen(cmd) > 4) ? cmd + 4 : "";
+        static uint8_t s_ota_failed_attempts = 0;
+        if (s_ota_failed_attempts >= 3)
+        {
+            uart_send_str("ERR OTA locked");
+            return;
+        }
+        const char *arg = (cmd[ota_trigger_len] == ' ') ? (cmd + ota_trigger_len + 1) : "";
         while (*arg == ' ')
             arg++;
 
@@ -1321,11 +1334,18 @@ static void cmd_handle(const char *cmd)
         }
         else
         {
+            s_ota_failed_attempts++;
             char r[128];
             snprintf(r, sizeof(r), "ERR OTA %s",
                      err[0] ? err : esp_err_to_name(ret));
             uart_send_str(r);
         }
+        return;
+    }
+    if (strcasecmp(cmd, "OTA") == 0 || strncasecmp(cmd, "OTA ", 4) == 0)
+    {
+        /* 禁用简单明文 OTA 指令，不回显真实触发口令。 */
+        uart_send_str("ERR unknown");
         return;
     }
     if (strcasecmp(cmd, "SLEEP") == 0)

@@ -14,6 +14,7 @@ param(
     [switch]$DevEnc,
     [switch]$WithSecureBoot,
     [switch]$WithProductionLock,
+    [string]$OtaCommand = "",
     [string]$BuildDir = "",
     [string]$Sdkconfig = "",
     [string]$UnlockKey = (Join-Path $env:USERPROFILE ".ssh\260604-Embed_EyeCare_ESP32S3_320x320"),
@@ -24,13 +25,16 @@ param(
 
 $ErrorActionPreference = "Stop"
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
+if ($DevEnc -and $WithProductionLock) {
+    throw "Invalid flags: -DevEnc cannot be combined with -WithProductionLock."
+}
 if (-not $BuildDir) {
     $BuildDir = if ($DevEnc) { "build-enc-dev" } else { "build-production" }
 }
 if (-not $Sdkconfig) {
     $Sdkconfig = if ($DevEnc) { "sdkconfig.enc_dev" } else { "sdkconfig.production" }
 }
-$buildPath = Join-Path $projectRoot $BuildDir
+$buildPath = if ([IO.Path]::IsPathRooted($BuildDir)) { $BuildDir } else { Join-Path $projectRoot $BuildDir }
 $localDefaults = Join-Path $buildPath "sdkconfig.local.defaults"
 $sdkconfigForBuild = Join-Path $buildPath ([IO.Path]::GetFileName($Sdkconfig))
 $mediaPacker = Join-Path $projectRoot "tools\linux\flash_media_pack.py"
@@ -92,6 +96,17 @@ if ($WithSecureBoot) {
     $overlayLines += '# CONFIG_SECURE_BOOT_V2_ENABLED is not set'
 }
 
+if ($OtaCommand) {
+    $escapedOtaCmd = $OtaCommand.Replace("\", "\\").Replace('"', '\"')
+    $overlayLines += "CONFIG_EYECARE_OTA_TRIGGER_CMD=`"$escapedOtaCmd`""
+}
+
+# Remove stale sdkconfig so flag switches (e.g. toggling -WithProductionLock/-WithSecureBoot/-OtaCommand)
+# always regenerate cleanly from defaults + local overlay.
+if (Test-Path -LiteralPath $sdkconfigForBuild -PathType Leaf) {
+    Remove-Item -LiteralPath $sdkconfigForBuild -Force
+}
+
 [IO.File]::WriteAllText(
     $localDefaults,
     ($overlayLines -join "`n") + "`n",
@@ -149,3 +164,6 @@ if (-not $SkipPreflight) {
 }
 
 Write-Host "Build ready ($modeLabel). No device was flashed and no eFuse was changed."
+Write-Host ""
+Write-Host "One-shot factory flash command (includes 0x620000 storage.bin):"
+Write-Host "  python -m esptool --chip esp32s3 -p COMx -b 460800 --before default_reset --after hard_reset write_flash --flash_mode dio --flash_size 16MB --flash_freq 80m 0x0 $BuildDir\bootloader\bootloader.bin 0x10000 $BuildDir\partition_table\partition-table.bin 0x17000 $BuildDir\ota_data_initial.bin 0x20000 $BuildDir\template-app.bin 0x620000 $BuildDir\storage.bin"
