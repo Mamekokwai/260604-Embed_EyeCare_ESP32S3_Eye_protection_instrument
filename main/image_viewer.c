@@ -19,7 +19,7 @@
 #define IMAGE_MAX_WIDTH       320U
 #define IMAGE_MAX_HEIGHT      320U
 #define IMAGE_READ_CHUNK      (32U * 1024U)
-#define IMAGE_STRIP_ROWS      80U
+#define IMAGE_STRIP_ROWS      40U
 #define IMAGE_FRAME_BYTES     (IMAGE_MAX_WIDTH * IMAGE_MAX_HEIGHT * sizeof(uint16_t))
 #define IMAGE_STRIP_BYTES     (IMAGE_MAX_WIDTH * IMAGE_STRIP_ROWS * sizeof(uint16_t))
 

@@ -40,7 +40,7 @@
 #define DMA_BUF_SIZE (32 * 1024)
 #define FRAME_BUF_SIZE (320 * 320 * sizeof(uint16_t))
 #define MAX_JPEG_SIZE (96 * 1024)
-#define VP_STRIP_H 80  // 与 image_viewer 一致，50KB 内部 DMA SRAM，避免切视频时碎片化 OOM
+#define VP_STRIP_H 40  // 25KB 内部 DMA SRAM 持久复用，彻底避免切视频与音频并发时碎片化 OOM
 #define VP_STRIP_BYTES (VP_STRIP_H * 320 * sizeof(uint16_t))
 #define VP_STRIP_BUFS 1
 #define VP_DECODE_TASK_CORE 1
@@ -448,7 +448,10 @@ esp_err_t video_player_init(const char *filename)
         g_vp.strip_buf[i] = s_strip_buf[i];
         if (!g_vp.strip_buf[i])
         {
-            ESP_LOGE(TAG, "OOM LCD strip buffer");
+            ESP_LOGE(TAG, "OOM LCD strip buffer (%u B, dma_free=%u, dma_largest=%u)",
+                     (unsigned)VP_STRIP_BYTES,
+                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
+                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
             break;
         }
         g_vp.strip_buf_count++;
@@ -908,19 +911,11 @@ void video_player_stop(void)
     }
     if (!lcd_idle)
         ESP_LOGW(TAG, "LCD DMA stop timeout; retaining persistent strip buffer");
+    /* 持久复用 s_strip_buf[i]（25KB），不在切换视频时反复释放/重建，
+     * 彻底避免与音频/FatFS 并发导致内部 DMA SRAM 碎片化 OOM。 */
     for (int i = 0; i < VP_STRIP_BUFS; i++)
     {
-        if (lcd_idle)
-        {
-            heap_caps_free(s_strip_buf[i]);
-            s_strip_buf[i] = NULL;
-            s_strip_release_after[i] = 0;
-        }
-        else
-        {
-            s_strip_release_after[i] =
-                g_vp.lcd_done_base + g_vp.strip_submitted;
-        }
+        s_strip_release_after[i] = 0;
         g_vp.strip_buf[i] = NULL;
     }
 
