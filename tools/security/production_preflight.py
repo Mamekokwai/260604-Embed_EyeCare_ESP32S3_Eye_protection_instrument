@@ -26,7 +26,7 @@ EXPECTED_PARTITIONS = {
     "nvs_keys": (0x1A000, 0x1000, True),
     "ota_0": (0x20000, 0x300000, False),
     "ota_1": (0x320000, 0x300000, False),
-    "storage": (0x620000, 0x900000, True),
+    "storage": (0x620000, 0x100000, False),
 }
 
 PARTITION_ENTRY = struct.Struct("<HBBII16sI")
@@ -113,7 +113,7 @@ def check_partitions(path: Path) -> None:
             fail(
                 f"partition {name}: actual={actual.get(name)}, expected={expected}"
             )
-    passed("dual-slot OTA + 9M storage partition offsets and encryption flags")
+    passed("dual-slot OTA + 1M storage partition offsets and encryption flags")
 
 
 def check_storage_media(path: Path) -> None:
@@ -140,8 +140,8 @@ def check_storage_media(path: Path) -> None:
     if "sdcard.jpg" not in names:
         fail("storage image does not contain SDCard.jpg")
     if len(data) > EXPECTED_PARTITIONS["storage"][1]:
-        fail("storage image exceeds the 9M storage partition")
-    passed("storage image contains SDCard.jpg and fits within 9M partition")
+        fail("storage image exceeds the 1M storage partition")
+    passed("storage image contains SDCard.jpg and fits within 1M partition")
 
 
 def check_binary_markers(paths: list[Path]) -> None:

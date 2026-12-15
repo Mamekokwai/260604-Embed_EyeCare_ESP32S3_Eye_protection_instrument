@@ -120,9 +120,9 @@ if (-not (Test-Path -LiteralPath $sdCardImage -PathType Leaf)) {
     throw "Fallback image not found: $sdCardImage"
 }
 
-# storage partition size = 9M = 9437184 bytes
-Write-Host "[2/3] Building storage media payload (9M max): $storageImage"
-& python $mediaPacker $storageImage $sdCardImage --max-size 9437184
+# storage partition size = 1M = 1048576 bytes (plain image storage; skips slow bootloader in-place encryption)
+Write-Host "[2/3] Building storage media payload (1M max): $storageImage"
+& python $mediaPacker $storageImage $sdCardImage --max-size 1048576
 if ($LASTEXITCODE -ne 0) {
     throw "Storage media build failed with exit code $LASTEXITCODE"
 }
