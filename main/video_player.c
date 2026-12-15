@@ -40,7 +40,7 @@
 #define DMA_BUF_SIZE (32 * 1024)
 #define FRAME_BUF_SIZE (320 * 320 * sizeof(uint16_t))
 #define MAX_JPEG_SIZE (96 * 1024)
-#define VP_STRIP_H 160 // 保持每帧两次 DMA，减少 LCD 事务开销
+#define VP_STRIP_H 80  // 与 image_viewer 一致，50KB 内部 DMA SRAM，避免切视频时碎片化 OOM
 #define VP_STRIP_BYTES (VP_STRIP_H * 320 * sizeof(uint16_t))
 #define VP_STRIP_BUFS 1
 #define VP_DECODE_TASK_CORE 1
@@ -160,6 +160,11 @@ static void sr_close(sr_t *sr)
     {
         free(sr->buf);
         sr->buf = NULL;
+    }
+    if (s_refill_buf)
+    {
+        heap_caps_free(s_refill_buf);
+        s_refill_buf = NULL;
     }
 }
 
