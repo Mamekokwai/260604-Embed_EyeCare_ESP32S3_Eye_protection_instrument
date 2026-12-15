@@ -46,7 +46,7 @@ static const audio_codec_if_t *codec_if = NULL;
 static i2s_chan_handle_t tx_handle = NULL;
 static i2s_chan_handle_t rx_handle = NULL;
 static int current_sample_rate = AUDIO_OUTPUT_SAMPLE_RATE;
-static int current_volume = 70;
+static int current_volume = APP_VOLUME_DEFAULT;
 /* codec_dev 对象创建成功不代表 ES8311 已经应答并打开。 */
 static bool s_audio_ready = false;
 static bool s_amp_ready = false;

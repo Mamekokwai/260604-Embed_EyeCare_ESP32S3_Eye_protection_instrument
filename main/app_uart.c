@@ -1056,7 +1056,7 @@ static void cmd_handle(const char *cmd)
     }
     if (strcasecmp(cmd, "VOL") == 0)
     {
-        uart_send_str("ERR usage: VOL <5-100>");
+        uart_send_str("ERR usage: VOL <5-50>");
         return;
     }
     if (strncasecmp(cmd, "VOL ", 4) == 0)
@@ -1067,7 +1067,7 @@ static void cmd_handle(const char *cmd)
             end++;
         if (end == cmd + 4 || (end && *end != '\0'))
         {
-            uart_send_str("ERR usage: VOL <5-100>");
+            uart_send_str("ERR usage: VOL <5-50>");
             return;
         }
         int v = (parsed < INT_MIN) ? INT_MIN : (parsed > INT_MAX) ? INT_MAX

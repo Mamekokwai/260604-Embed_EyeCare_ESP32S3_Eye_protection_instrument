@@ -13,8 +13,15 @@
 #define SETTINGS_KEY_BACKLIGHT "backlight"
 #define SETTINGS_KEY_DEVICE_SERIAL "device_serial"
 #define SETTINGS_KEY_UNLOCK_FAILURES "unlock_failures"
-#define DEFAULT_VOLUME 70
-#define DEFAULT_BACKLIGHT 100
+#define DEFAULT_VOLUME APP_VOLUME_DEFAULT
+#define DEFAULT_BACKLIGHT APP_BACKLIGHT_DEFAULT
+
+_Static_assert(APP_VOLUME_DEFAULT >= APP_VOLUME_MIN &&
+                   APP_VOLUME_DEFAULT <= APP_VOLUME_MAX,
+               "APP_VOLUME_DEFAULT must be within [APP_VOLUME_MIN, APP_VOLUME_MAX]");
+_Static_assert(APP_BACKLIGHT_DEFAULT >= APP_BACKLIGHT_MIN &&
+                   APP_BACKLIGHT_DEFAULT <= APP_BACKLIGHT_MAX,
+               "APP_BACKLIGHT_DEFAULT must be within [APP_BACKLIGHT_MIN, APP_BACKLIGHT_MAX]");
 
 static bool valid_volume(uint8_t value)
 {
@@ -66,9 +73,10 @@ void app_settings_load(app_settings_t *settings)
     nvs_close(handle);
 }
 
-static esp_err_t save_percent(const char *key, uint8_t value, uint8_t min_value)
+static esp_err_t save_percent(const char *key, uint8_t value,
+                              uint8_t min_value, uint8_t max_value)
 {
-    if (value < min_value || value > 100)
+    if (value < min_value || value > max_value)
         return ESP_ERR_INVALID_ARG;
 
     nvs_handle_t handle;
@@ -85,12 +93,14 @@ static esp_err_t save_percent(const char *key, uint8_t value, uint8_t min_value)
 
 esp_err_t app_settings_save_volume(uint8_t volume)
 {
-    return save_percent(SETTINGS_KEY_VOLUME, volume, APP_VOLUME_MIN);
+    return save_percent(SETTINGS_KEY_VOLUME, volume,
+                        APP_VOLUME_MIN, APP_VOLUME_MAX);
 }
 
 esp_err_t app_settings_save_backlight(uint8_t backlight)
 {
-    return save_percent(SETTINGS_KEY_BACKLIGHT, backlight, APP_BACKLIGHT_MIN);
+    return save_percent(SETTINGS_KEY_BACKLIGHT, backlight,
+                        APP_BACKLIGHT_MIN, APP_BACKLIGHT_MAX);
 }
 
 esp_err_t app_settings_get_device_serial(uint8_t serial[APP_DEVICE_SERIAL_SIZE])
