@@ -51,6 +51,7 @@
 #define CA51_FORWARD_QUEUE_LEN 4
 #define CA51_FORWARD_PREFIX "CA51 "
 #define CA51_FORWARD_LINE_SIZE (UART_ENCODED_LINE_SIZE + 8)
+#define BLON_FALLBACK_RESTORE_MS 250
 
 /* ---- 指令缓冲 ---- */
 static char g_line[UART_LINE_SIZE];
@@ -62,6 +63,8 @@ static uint8_t s_sleep_backlight = 100;
 static uint8_t s_temporary_backlight_restore = 100;
 static bool s_temporary_backlight_off;
 static bool s_video_backlight_restore_requested;
+static bool s_blon_restore_timer_active;
+static TickType_t s_blon_restore_start_tick;
 /* CA51->JTAG 转发默认开启；通过 JTAG 的 CA51FWD ON/OFF 临时切换。 */
 static bool s_ca51_forward_enabled = true;
 typedef struct
@@ -101,6 +104,29 @@ static uart_encoding_t s_usb_encoding = UART_ENCODING_UTF8;
 static bool sd_card_unavailable(void)
 {
     return !sd_card_is_mounted() || sd_card_probe() != ESP_OK;
+}
+
+static uint8_t current_logical_backlight(void)
+{
+    if (g_display_mode == DISPLAY_SLEEP)
+        return s_sleep_backlight;
+    if (s_temporary_backlight_off)
+        return s_temporary_backlight_restore;
+    return spilcd_backlight_get();
+}
+
+static void apply_logical_backlight(uint8_t value)
+{
+    s_temporary_backlight_restore = value;
+    if (g_display_mode == DISPLAY_SLEEP)
+    {
+        s_sleep_backlight = value;
+        return;
+    }
+    s_temporary_backlight_off = false;
+    s_video_backlight_restore_requested = false;
+    s_blon_restore_timer_active = false;
+    spilcd_backlight_set(value);
 }
 
 /* ====== 内部 ====== */
@@ -535,14 +561,12 @@ static void cmd_handle(const char *cmd)
     /* 临时背光控制只改变 PWM，不能覆盖 NVS 中保存的亮度。 */
     if (strcasecmp(cmd, "BLOFF") == 0)
     {
-        /* A new explicit off command cancels any pending video restore. */
+        /* A new explicit off command cancels any pending video/fallback restore. */
         s_video_backlight_restore_requested = false;
+        s_blon_restore_timer_active = false;
         if (!s_temporary_backlight_off)
         {
-            s_temporary_backlight_restore =
-                g_display_mode == DISPLAY_SLEEP
-                    ? s_sleep_backlight
-                    : spilcd_backlight_get();
+            s_temporary_backlight_restore = current_logical_backlight();
             s_temporary_backlight_off = true;
         }
         spilcd_backlight_set(0);
@@ -551,9 +575,14 @@ static void cmd_handle(const char *cmd)
     }
     if (strcasecmp(cmd, "BLON") == 0)
     {
-        /* When temporarily off, the next completed IMG/FIMG or video restores it;
-         * this command can arrive before that media is queued. */
-        s_video_backlight_restore_requested = true;
+        /* 优先等紧随其后的 IMG/FIMG 或视频首帧完成再亮屏（避免闪旧画面）；
+         * 同时启动兜底超时，若无新媒体任务到达也必恢复背光，防止永久黑屏。 */
+        if (s_temporary_backlight_off)
+        {
+            s_video_backlight_restore_requested = true;
+            s_blon_restore_timer_active = true;
+            s_blon_restore_start_tick = xTaskGetTickCount();
+        }
         uart_send_str("OK BLON");
         return;
     }
@@ -1101,18 +1130,13 @@ static void cmd_handle(const char *cmd)
     {
         bool increase = cmd[2] == '+';
         int step = cmd[3] == '\0' ? 1 : 10;
-        int value = (g_display_mode == DISPLAY_SLEEP
-                         ? s_sleep_backlight
-                         : spilcd_backlight_get()) +
+        int value = (int)current_logical_backlight() +
                     (increase ? step : -step);
         if (value < APP_BACKLIGHT_MIN)
             value = APP_BACKLIGHT_MIN;
         if (value > APP_BACKLIGHT_MAX)
             value = APP_BACKLIGHT_MAX;
-        if (g_display_mode == DISPLAY_SLEEP)
-            s_sleep_backlight = (uint8_t)value;
-        else
-            spilcd_backlight_set((uint8_t)value);
+        apply_logical_backlight((uint8_t)value);
         esp_err_t save_ret = app_settings_save_backlight((uint8_t)value);
         if (save_ret != ESP_OK)
             ESP_LOGW(TAG, "Backlight applied but not saved: %s",
@@ -1127,9 +1151,7 @@ static void cmd_handle(const char *cmd)
     if (strcasecmp(cmd, "BL") == 0 || strcasecmp(cmd, "BL?") == 0)
     {
         char response[32];
-        uint8_t brightness = g_display_mode == DISPLAY_SLEEP
-                                 ? s_sleep_backlight
-                                 : spilcd_backlight_get();
+        uint8_t brightness = current_logical_backlight();
         snprintf(response, sizeof(response), "OK BL %u", brightness);
         uart_send_str(response);
         return;
@@ -1150,10 +1172,7 @@ static void cmd_handle(const char *cmd)
             uart_send_str("ERR BL range 5-100");
             return;
         }
-        if (g_display_mode == DISPLAY_SLEEP)
-            s_sleep_backlight = (uint8_t)value;
-        else
-            spilcd_backlight_set((uint8_t)value);
+        apply_logical_backlight((uint8_t)value);
         esp_err_t save_ret = app_settings_save_backlight((uint8_t)value);
         if (save_ret != ESP_OK)
             ESP_LOGW(TAG, "Backlight applied but not saved: %s",
@@ -1279,7 +1298,10 @@ static void cmd_handle(const char *cmd)
     if (strcasecmp(cmd, "SLEEP") == 0)
     {
         if (g_display_mode != DISPLAY_SLEEP)
-            s_sleep_backlight = spilcd_backlight_get();
+            s_sleep_backlight = current_logical_backlight();
+        s_temporary_backlight_off = false;
+        s_video_backlight_restore_requested = false;
+        s_blon_restore_timer_active = false;
         spilcd_backlight_set(0);
         stop_display_video();
         if (audio_player_is_active())
@@ -1338,6 +1360,8 @@ bool app_uart_start_sd_error_image(void)
 
 static void restore_temporary_backlight(void)
 {
+    s_blon_restore_timer_active = false;
+    s_video_backlight_restore_requested = false;
     if (!s_temporary_backlight_off)
         return;
 
@@ -1489,6 +1513,15 @@ void app_uart_tick(void)
 
     /* 每次只发送一个小块，保证 CA51 转发不会阻塞主任务分片循环。 */
     ca51_forward_flush();
+
+    /* BLON 兜底恢复：若未在窗口内收到新媒体任务，自动亮屏防永久黑屏。 */
+    if (s_blon_restore_timer_active && s_temporary_backlight_off &&
+        g_display_mode != DISPLAY_IMAGE_LOADING &&
+        (TickType_t)(xTaskGetTickCount() - s_blon_restore_start_tick) >=
+            pdMS_TO_TICKS(BLON_FALLBACK_RESTORE_MS))
+    {
+        restore_temporary_backlight();
+    }
 }
 
 void app_uart_send(const char *msg)
