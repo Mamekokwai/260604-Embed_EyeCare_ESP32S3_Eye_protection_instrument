@@ -53,6 +53,7 @@ $buildPath = Join-Path $projectDir $BuildDir
 $sdkconfigPath = Join-Path $buildPath "sdkconfig.production"
 $bootloader = Join-Path $buildPath "bootloader\bootloader.bin"
 $partitionTable = Join-Path $buildPath "partition_table\partition-table.bin"
+$otaData = Join-Path $buildPath "ota_data_initial.bin"
 $application = Join-Path $buildPath "template-app.bin"
 $storageImage = Join-Path $buildPath "storage.bin"
 $preflight = Join-Path $projectDir "tools\security\production_preflight.py"
@@ -69,7 +70,7 @@ if (-not (Test-Path -LiteralPath $idfPython -PathType Leaf)) {
     throw "ESP-IDF Python environment not found: $idfPython"
 }
 
-foreach ($required in @($sdkconfigPath, $bootloader, $partitionTable, $application, $storageImage, $preflight)) {
+foreach ($required in @($sdkconfigPath, $bootloader, $partitionTable, $otaData, $application, $storageImage, $preflight)) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
         throw "Production artifact missing. Run tools\windows\build_production.ps1 first: $required"
     }
@@ -110,8 +111,9 @@ Write-Host "  Config: $confPath"
 Write-Host "  $Port @ $Baud baud"
 Write-Host "  0x000000  $bootloader"
 Write-Host "  0x010000  $partitionTable"
+Write-Host "  0x017000  $otaData"
 Write-Host "  0x020000  $application"
-Write-Host "  0x120000  $storageImage (SDCard.jpg fallback)"
+Write-Host "  0x620000  $storageImage (SDCard.jpg fallback)"
 Write-Host ""
 Write-Host "The signed firmware and SDCard.jpg storage payload will be written; eFuse will not be changed." -ForegroundColor Yellow
 
@@ -128,6 +130,8 @@ Write-Host "[1/2] Running read-only production preflight..."
     --project $projectDir `
     --build-dir $BuildDir `
     --sdkconfig $sdkconfigPath `
+    --with-secure-boot `
+    --with-production-lock `
     --unlock-key (Join-Path $env:USERPROFILE ".ssh\260604-Embed_EyeCare_ESP32S3_320x320") `
     --secure-boot-key (Join-Path $env:USERPROFILE ".ssh\260604-Embed_EyeCare_ESP32S3_320x320_secure_boot_rsa3072.pem")
 if ($LASTEXITCODE -ne 0) {
@@ -141,15 +145,15 @@ Write-Host "[2/2] Flashing complete production image..."
     --baud $Baud `
     --before default_reset `
     --after hard_reset `
-    --no-stub `
     write_flash `
     --flash_mode dio `
     --flash_freq 80m `
-    --flash_size keep `
+    --flash_size 16MB `
     0x000000 $bootloader `
     0x010000 $partitionTable `
+    0x017000 $otaData `
     0x020000 $application `
-    0x120000 $storageImage
+    0x620000 $storageImage
 
 if ($LASTEXITCODE -ne 0) {
     throw "Production image flash failed, exit=$LASTEXITCODE"

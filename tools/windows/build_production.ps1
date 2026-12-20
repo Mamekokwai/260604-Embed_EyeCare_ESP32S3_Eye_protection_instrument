@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     构建并预检 EyeCare 生产固件，不烧写硬件。
 
@@ -32,7 +32,9 @@ Set-Location -LiteralPath $projectDir
 . $idfExport
 
 $buildParams = @{
-    BuildDir = $BuildDir
+    BuildDir           = $BuildDir
+    WithSecureBoot     = $true
+    WithProductionLock = $true
 }
 if (-not $NoClean) {
     $buildParams.Clean = $true
