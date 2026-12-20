@@ -7,6 +7,8 @@
 #include <string.h>
 #include <strings.h>
 
+#include "esp_flash_encrypt.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_partition.h"
 #include "spi_flash_mmap.h"
@@ -35,6 +37,7 @@ static bool s_init_attempted;
 static esp_err_t s_init_result = ESP_ERR_INVALID_STATE;
 static const esp_partition_t *s_partition;
 static const uint8_t *s_partition_data;
+static size_t s_data_size;
 static spi_flash_mmap_handle_t s_mmap_handle;
 static const flash_media_entry_t *s_entries;
 static uint16_t s_entry_count;
@@ -46,22 +49,137 @@ static bool media_type_valid(uint8_t type)
     return type == FLASH_MEDIA_VIDEO || type == FLASH_MEDIA_IMAGE;
 }
 
-static bool entry_valid(const flash_media_entry_t *entry)
+static bool entry_valid_in_size(const flash_media_entry_t *entry,
+                                size_t limit_size)
 {
     if (!media_type_valid(entry->type) || entry->size == 0 ||
         entry->offset < FLASH_MEDIA_INDEX_SIZE ||
         (entry->offset & (FLASH_MEDIA_INDEX_SIZE - 1U)) != 0)
         return false;
-    if (entry->offset > s_partition->size ||
-        entry->size > s_partition->size - entry->offset)
+    if (entry->offset > limit_size ||
+        entry->size > limit_size - entry->offset)
         return false;
     return memchr(entry->name, '\0', sizeof(entry->name)) != NULL &&
            entry->name[0] != '\0';
 }
 
+static bool entry_valid(const flash_media_entry_t *entry)
+{
+    return entry_valid_in_size(entry, s_data_size);
+}
+
+static esp_err_t load_plaintext_storage_to_ram(void)
+{
+    /* Flash 加密开启时，ESP32-S3 的 MMU cache (esp_partition_mmap) 会对所有映射区
+     * 强制执行硬件解密；对于 partitions.csv 中未标记 encrypted 的明文 storage 分区，
+     * 必须通过 esp_partition_read 绕过 MMU 解密读取原始明文并缓存在 PSRAM/堆中。 */
+    if (s_partition->size < FLASH_MEDIA_INDEX_SIZE)
+        return ESP_ERR_INVALID_SIZE;
+
+    uint8_t *index_buf = malloc(FLASH_MEDIA_INDEX_SIZE);
+    if (!index_buf)
+        return ESP_ERR_NO_MEM;
+
+    esp_err_t ret = esp_partition_read(s_partition, 0, index_buf,
+                                       FLASH_MEDIA_INDEX_SIZE);
+    if (ret != ESP_OK)
+    {
+        free(index_buf);
+        return ret;
+    }
+
+    size_t needed_size = 0;
+    const flash_media_header_t *hdr =
+        (const flash_media_header_t *)index_buf;
+    if (hdr->magic == FLASH_MEDIA_MAGIC)
+    {
+        if ((hdr->version != FLASH_MEDIA_VERSION_V1 &&
+             hdr->version != FLASH_MEDIA_VERSION_V2) ||
+            hdr->entry_size != sizeof(flash_media_entry_t) ||
+            hdr->index_size != FLASH_MEDIA_INDEX_SIZE ||
+            hdr->entry_count == 0 ||
+            hdr->entry_count > FLASH_MEDIA_MAX_ENTRIES)
+        {
+            free(index_buf);
+            return ESP_ERR_INVALID_RESPONSE;
+        }
+        needed_size = FLASH_MEDIA_INDEX_SIZE;
+        const flash_media_entry_t *entries =
+            (const flash_media_entry_t *)(hdr + 1);
+        for (uint16_t i = 0; i < hdr->entry_count; i++)
+        {
+            if (!entry_valid_in_size(&entries[i], s_partition->size))
+            {
+                free(index_buf);
+                return ESP_ERR_INVALID_RESPONSE;
+            }
+            size_t end = (size_t)entries[i].offset + (size_t)entries[i].size;
+            if (end > needed_size)
+                needed_size = end;
+        }
+        if (s_partition->size >=
+            FLASH_MEDIA_INDEX_SIZE + FLASH_MEDIA_FONT_MAGIC_SIZE +
+                FLASH_MEDIA_FONT_SIZE)
+        {
+            uint8_t font_magic[FLASH_MEDIA_FONT_MAGIC_SIZE];
+            if (esp_partition_read(s_partition, FLASH_MEDIA_INDEX_SIZE,
+                                   font_magic, sizeof(font_magic)) == ESP_OK &&
+                memcmp(font_magic, FLASH_MEDIA_FONT_MAGIC,
+                       sizeof(FLASH_MEDIA_FONT_MAGIC) - 1U) == 0)
+            {
+                size_t font_end = FLASH_MEDIA_INDEX_SIZE +
+                                  FLASH_MEDIA_FONT_MAGIC_SIZE +
+                                  FLASH_MEDIA_FONT_SIZE;
+                if (font_end > needed_size)
+                    needed_size = font_end;
+            }
+        }
+    }
+    else if (memcmp(index_buf, "RIFF", 4) == 0 &&
+             memcmp(index_buf + 8, "AVI ", 4) == 0)
+    {
+        uint32_t riff_payload_size = 0;
+        memcpy(&riff_payload_size, index_buf + 4, sizeof(riff_payload_size));
+        uint64_t file_size = (uint64_t)riff_payload_size + 8U;
+        if (file_size < 12 || file_size > s_partition->size)
+        {
+            free(index_buf);
+            return ESP_ERR_INVALID_SIZE;
+        }
+        needed_size = (size_t)file_size;
+    }
+    else
+    {
+        free(index_buf);
+        return ESP_ERR_NOT_FOUND;
+    }
+    free(index_buf);
+
+    uint8_t *ram_buf = heap_caps_malloc(needed_size,
+                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!ram_buf)
+        ram_buf = malloc(needed_size);
+    if (!ram_buf)
+        return ESP_ERR_NO_MEM;
+
+    ret = esp_partition_read(s_partition, 0, ram_buf, needed_size);
+    if (ret != ESP_OK)
+    {
+        free(ram_buf);
+        return ret;
+    }
+
+    s_partition_data = ram_buf;
+    s_data_size = needed_size;
+    ESP_LOGI(TAG,
+             "Loaded plaintext storage partition into RAM (%u bytes, flash encryption active)",
+             (unsigned)needed_size);
+    return ESP_OK;
+}
+
 static esp_err_t use_legacy_single_avi(void)
 {
-    if (s_partition->size < 12 ||
+    if (s_data_size < 12 ||
         memcmp(s_partition_data, "RIFF", 4) != 0 ||
         memcmp(s_partition_data + 8, "AVI ", 4) != 0)
         return ESP_ERR_NOT_FOUND;
@@ -70,7 +188,7 @@ static esp_err_t use_legacy_single_avi(void)
     memcpy(&riff_payload_size, s_partition_data + 4,
            sizeof(riff_payload_size));
     uint64_t file_size = (uint64_t)riff_payload_size + 8U;
-    if (file_size < 12 || file_size > s_partition->size)
+    if (file_size < 12 || file_size > s_data_size)
         return ESP_ERR_INVALID_SIZE;
 
     memset(&s_legacy_entry, 0, sizeof(s_legacy_entry));
@@ -102,13 +220,23 @@ esp_err_t flash_media_init(void)
         return s_init_result;
     }
 
-    const void *mapped = NULL;
-    s_init_result = esp_partition_mmap(
-        s_partition, 0, s_partition->size, SPI_FLASH_MMAP_DATA,
-        &mapped, &s_mmap_handle);
-    if (s_init_result != ESP_OK)
-        return s_init_result;
-    s_partition_data = mapped;
+    if (esp_flash_encryption_enabled() && !s_partition->encrypted)
+    {
+        s_init_result = load_plaintext_storage_to_ram();
+        if (s_init_result != ESP_OK)
+            return s_init_result;
+    }
+    else
+    {
+        const void *mapped = NULL;
+        s_init_result = esp_partition_mmap(
+            s_partition, 0, s_partition->size, SPI_FLASH_MMAP_DATA,
+            &mapped, &s_mmap_handle);
+        if (s_init_result != ESP_OK)
+            return s_init_result;
+        s_partition_data = mapped;
+        s_data_size = s_partition->size;
+    }
 
     const flash_media_header_t *header =
         (const flash_media_header_t *)s_partition_data;
@@ -264,13 +392,13 @@ const uint8_t *flash_media_font_data(void)
 
     /* 字库区在索引区后: "GBK16F\0\0" + 766,080 字节点阵 */
     const uint8_t *font_area = s_partition_data + FLASH_MEDIA_INDEX_SIZE;
-    if (s_partition->size <
+    if (s_data_size <
         FLASH_MEDIA_INDEX_SIZE + FLASH_MEDIA_FONT_MAGIC_SIZE)
         return NULL;
     if (memcmp(font_area, FLASH_MEDIA_FONT_MAGIC,
                sizeof(FLASH_MEDIA_FONT_MAGIC) - 1U) != 0)
         return NULL;
-    if (s_partition->size <
+    if (s_data_size <
         FLASH_MEDIA_INDEX_SIZE + FLASH_MEDIA_FONT_MAGIC_SIZE +
             FLASH_MEDIA_FONT_SIZE)
         return NULL;
