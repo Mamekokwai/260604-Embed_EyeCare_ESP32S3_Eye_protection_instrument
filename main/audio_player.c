@@ -40,7 +40,7 @@ typedef enum {
 typedef struct {
     bool initialized;
     bool muted;
-    int  volume;       /* 0-100 */
+    int  volume;       /* 5-100 */
 
     FIL  file;
     char filename[MEDIA_CATALOG_PATH_MAX + 4];
@@ -60,7 +60,7 @@ typedef struct {
     int64_t drain_deadline_us;
 } ap_ctx_t;
 
-static ap_ctx_t g_ap = { .volume = 70, .loop = true };
+static ap_ctx_t g_ap = { .volume = APP_VOLUME_DEFAULT, .loop = true };
 static SemaphoreHandle_t g_audio_mutex;
 static TaskHandle_t g_audio_task;
 static int64_t s_last_audio_progress_us;
@@ -162,7 +162,7 @@ static esp_err_t audio_player_init_locked(const char *filename, bool loop)
         return ESP_ERR_INVALID_STATE;
     }
 
-    int volume = g_ap.volume ? g_ap.volume : 70;
+    int volume = g_ap.volume ? g_ap.volume : APP_VOLUME_DEFAULT;
     bool muted = g_ap.muted;
     if (g_ap.initialized)
         audio_player_stop_locked();

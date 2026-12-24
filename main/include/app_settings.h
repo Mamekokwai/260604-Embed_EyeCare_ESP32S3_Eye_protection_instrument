@@ -7,13 +7,13 @@
 
 /* 音量与背光边界独立定义，后续可分别调整。 */
 #define APP_VOLUME_MIN 5
-#define APP_VOLUME_MAX 50
-#define APP_VOLUME_DEFAULT 35
+#define APP_VOLUME_MAX 100
+#define APP_VOLUME_DEFAULT 60
 #define APP_BACKLIGHT_MIN 5
 #define APP_BACKLIGHT_MAX 100
 #define APP_BACKLIGHT_DEFAULT 100
 
-/* 用户可调参数的掉电保存：音量 5~50，背光 5~100。 */
+/* 用户可调参数的掉电保存：音量 5~100，背光 5~100。 */
 typedef struct
 {
     uint8_t volume;
