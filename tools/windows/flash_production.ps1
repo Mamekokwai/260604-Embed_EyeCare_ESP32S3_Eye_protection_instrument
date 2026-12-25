@@ -130,8 +130,9 @@ Write-Host "[1/2] Running read-only production preflight..."
     --project $projectDir `
     --build-dir $BuildDir `
     --sdkconfig $sdkconfigPath `
-    --with-secure-boot `
-    --with-production-lock `
+    --mode release `
+    --require-secure-boot `
+    --require-unlock `
     --unlock-key (Join-Path $env:USERPROFILE ".ssh\260604-Embed_EyeCare_ESP32S3_320x320") `
     --secure-boot-key (Join-Path $env:USERPROFILE ".ssh\260604-Embed_EyeCare_ESP32S3_320x320_secure_boot_rsa3072.pem")
 if ($LASTEXITCODE -ne 0) {
