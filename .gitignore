@@ -43,3 +43,4 @@ main/testimage_data.c
 # 参考项目与网页资料（已移到父目录 external_assets/optional/）
 sample/
 info/HTML/
+dist-factory-*/
